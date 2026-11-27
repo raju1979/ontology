@@ -1,0 +1,535 @@
+{
+  "version": "1.0",
+  "domain": "ecommerce_operations",
+  "description": "Semantic and Action Ontology mapping 18 relational tables into governed Object Types, Multi-Hop Link Types, Axiom-Backed Derived Concepts, Standardized Metrics, and Precondition-Guarded Business Actions.\n",
+  "object_types": {
+    "CustomerSegment": {
+      "table": "customer_segments",
+      "primary_key": "segment_id",
+      "business_key": "code",
+      "title_column": "name",
+      "domain": "Customers & Loyalty",
+      "description": "Loyalty tier governing automatic discounts, free shipping, and support SLA."
+    },
+    "Customer": {
+      "table": "customers",
+      "primary_key": "customer_id",
+      "business_key": "email",
+      "title_column": "email",
+      "domain": "Customers & Loyalty",
+      "status_column": "account_status",
+      "description": "Registered buyer who places orders, submits returns, writes reviews, and opens tickets."
+    },
+    "Address": {
+      "table": "addresses",
+      "primary_key": "address_id",
+      "business_key": null,
+      "title_column": "city",
+      "domain": "Customers & Loyalty",
+      "description": "Saved shipping or billing location associated with a customer."
+    },
+    "Category": {
+      "table": "categories",
+      "primary_key": "category_id",
+      "business_key": "slug",
+      "title_column": "name",
+      "domain": "Catalog & Supply",
+      "description": "Hierarchical product taxonomy node (root -> sub-category -> leaf)."
+    },
+    "Brand": {
+      "table": "brands",
+      "primary_key": "brand_id",
+      "business_key": "slug",
+      "title_column": "name",
+      "domain": "Catalog & Supply",
+      "description": "First-party (house) or third-party brand owning catalog products."
+    },
+    "Supplier": {
+      "table": "suppliers",
+      "primary_key": "supplier_id",
+      "business_key": "code",
+      "title_column": "name",
+      "domain": "Catalog & Supply",
+      "status_column": "status",
+      "description": "Upstream manufacturer/vendor supplying catalog products with lead-time and reliability metrics."
+    },
+    "Product": {
+      "table": "products",
+      "primary_key": "product_id",
+      "business_key": "slug",
+      "title_column": "name",
+      "domain": "Catalog & Supply",
+      "status_column": "lifecycle_status",
+      "description": "Master conceptual catalog item grouped above concrete purchasable SKU variants."
+    },
+    "SKUVariant": {
+      "table": "product_variants",
+      "primary_key": "variant_id",
+      "business_key": "sku",
+      "title_column": "sku",
+      "domain": "Catalog & Supply",
+      "description": "Purchasable SKU configuration (color/size/material) with wholesale unit cost and retail list price."
+    },
+    "Warehouse": {
+      "table": "warehouses",
+      "primary_key": "warehouse_id",
+      "business_key": "code",
+      "title_column": "name",
+      "domain": "Inventory & Network",
+      "description": "Regional physical fulfillment hub storing SKU inventory and dispatching shipments."
+    },
+    "InventoryLevel": {
+      "table": "inventory_levels",
+      "primary_key": "inventory_id",
+      "business_key": null,
+      "title_column": "inventory_id",
+      "domain": "Inventory & Network",
+      "description": "Real-time stock position (on-hand, reserved, reorder point) for a SKUVariant at a Warehouse."
+    },
+    "Promotion": {
+      "table": "promotions",
+      "primary_key": "promotion_id",
+      "business_key": "code",
+      "title_column": "name",
+      "domain": "Promotions",
+      "description": "Coupon or seasonal campaign offering percentage, flat-dollar, or free-shipping discounts."
+    },
+    "Order": {
+      "table": "orders",
+      "primary_key": "order_id",
+      "business_key": "order_number",
+      "title_column": "order_number",
+      "domain": "Orders & Fulfillment",
+      "status_column": "order_status",
+      "description": "Customer purchase transaction header tracking channel, totals, discounts, taxes, and status."
+    },
+    "OrderItem": {
+      "table": "order_items",
+      "primary_key": "order_item_id",
+      "business_key": null,
+      "title_column": "order_item_id",
+      "domain": "Orders & Fulfillment",
+      "status_column": "item_status",
+      "description": "Individual line item linking an Order to a SKUVariant, fulfilled Warehouse, and COGS snapshot."
+    },
+    "Payment": {
+      "table": "payments",
+      "primary_key": "payment_id",
+      "business_key": "provider_tx_ref",
+      "title_column": "provider_tx_ref",
+      "domain": "Orders & Fulfillment",
+      "status_column": "payment_status",
+      "description": "Payment capture or refund attempt processed through an external payment gateway."
+    },
+    "Shipment": {
+      "table": "shipments",
+      "primary_key": "shipment_id",
+      "business_key": "tracking_number",
+      "title_column": "tracking_number",
+      "domain": "Orders & Fulfillment",
+      "status_column": "shipment_status",
+      "description": "Carrier package dispatched from a Warehouse to fulfill an Order against an estimated SLA date."
+    },
+    "ReturnRMA": {
+      "table": "returns",
+      "primary_key": "return_id",
+      "business_key": "rma_number",
+      "title_column": "rma_number",
+      "domain": "Orders & Fulfillment",
+      "status_column": "return_status",
+      "description": "Reverse-logistics Return Merchandise Authorization tied to a specific OrderItem and reason code."
+    },
+    "ProductReview": {
+      "table": "product_reviews",
+      "primary_key": "review_id",
+      "business_key": null,
+      "title_column": "title",
+      "domain": "Reviews & Support",
+      "status_column": "moderation_status",
+      "description": "Customer star rating (1-5) and sentiment review on a Product, optionally verified via OrderItem."
+    },
+    "SupportTicket": {
+      "table": "support_tickets",
+      "primary_key": "ticket_id",
+      "business_key": "ticket_number",
+      "title_column": "subject",
+      "domain": "Reviews & Support",
+      "status_column": "ticket_status",
+      "description": "Customer service case linked to a Customer and optionally an Order or ReturnRMA."
+    }
+  },
+  "link_types": [
+    {
+      "name": "classifies_customer",
+      "source": "CustomerSegment",
+      "target": "Customer",
+      "source_col": "segment_id",
+      "target_col": "segment_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "belongs_to_segment"
+    },
+    {
+      "name": "has_address",
+      "source": "Customer",
+      "target": "Address",
+      "source_col": "customer_id",
+      "target_col": "customer_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "address_of_customer"
+    },
+    {
+      "name": "parent_of_category",
+      "source": "Category",
+      "target": "Category",
+      "source_col": "category_id",
+      "target_col": "parent_category_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "subcategory_of"
+    },
+    {
+      "name": "categorizes_product",
+      "source": "Category",
+      "target": "Product",
+      "source_col": "category_id",
+      "target_col": "category_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "in_category"
+    },
+    {
+      "name": "owns_product",
+      "source": "Brand",
+      "target": "Product",
+      "source_col": "brand_id",
+      "target_col": "brand_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "branded_as"
+    },
+    {
+      "name": "supplies_product",
+      "source": "Supplier",
+      "target": "Product",
+      "source_col": "supplier_id",
+      "target_col": "primary_supplier_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "supplied_by"
+    },
+    {
+      "name": "has_variant",
+      "source": "Product",
+      "target": "SKUVariant",
+      "source_col": "product_id",
+      "target_col": "product_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "variant_of_product"
+    },
+    {
+      "name": "stocks_inventory",
+      "source": "Warehouse",
+      "target": "InventoryLevel",
+      "source_col": "warehouse_id",
+      "target_col": "warehouse_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "stored_at_warehouse"
+    },
+    {
+      "name": "variant_inventory",
+      "source": "SKUVariant",
+      "target": "InventoryLevel",
+      "source_col": "variant_id",
+      "target_col": "variant_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "inventory_for_variant"
+    },
+    {
+      "name": "scopes_promotion",
+      "source": "Category",
+      "target": "Promotion",
+      "source_col": "category_id",
+      "target_col": "applies_to_category_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "promotion_category"
+    },
+    {
+      "name": "places_order",
+      "source": "Customer",
+      "target": "Order",
+      "source_col": "customer_id",
+      "target_col": "customer_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "ordered_by"
+    },
+    {
+      "name": "discounts_order",
+      "source": "Promotion",
+      "target": "Order",
+      "source_col": "promotion_id",
+      "target_col": "promotion_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "uses_promotion"
+    },
+    {
+      "name": "contains_line_item",
+      "source": "Order",
+      "target": "OrderItem",
+      "source_col": "order_id",
+      "target_col": "order_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "line_of_order"
+    },
+    {
+      "name": "purchased_in_line",
+      "source": "SKUVariant",
+      "target": "OrderItem",
+      "source_col": "variant_id",
+      "target_col": "variant_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "line_variant"
+    },
+    {
+      "name": "fulfills_line_item",
+      "source": "Warehouse",
+      "target": "OrderItem",
+      "source_col": "warehouse_id",
+      "target_col": "fulfilled_warehouse_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "allocated_to_warehouse"
+    },
+    {
+      "name": "has_payment",
+      "source": "Order",
+      "target": "Payment",
+      "source_col": "order_id",
+      "target_col": "order_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "payment_for_order"
+    },
+    {
+      "name": "shipped_via",
+      "source": "Order",
+      "target": "Shipment",
+      "source_col": "order_id",
+      "target_col": "order_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "shipment_for_order"
+    },
+    {
+      "name": "dispatches_shipment",
+      "source": "Warehouse",
+      "target": "Shipment",
+      "source_col": "warehouse_id",
+      "target_col": "warehouse_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "dispatched_from_warehouse"
+    },
+    {
+      "name": "returned_as_rma",
+      "source": "OrderItem",
+      "target": "ReturnRMA",
+      "source_col": "order_item_id",
+      "target_col": "order_item_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "rma_for_line_item"
+    },
+    {
+      "name": "order_has_return",
+      "source": "Order",
+      "target": "ReturnRMA",
+      "source_col": "order_id",
+      "target_col": "order_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "return_of_order"
+    },
+    {
+      "name": "product_has_review",
+      "source": "Product",
+      "target": "ProductReview",
+      "source_col": "product_id",
+      "target_col": "product_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "review_of_product"
+    },
+    {
+      "name": "verified_by_line_item",
+      "source": "OrderItem",
+      "target": "ProductReview",
+      "source_col": "order_item_id",
+      "target_col": "order_item_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "line_item_review"
+    },
+    {
+      "name": "opens_ticket",
+      "source": "Customer",
+      "target": "SupportTicket",
+      "source_col": "customer_id",
+      "target_col": "customer_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "ticket_customer"
+    },
+    {
+      "name": "order_has_ticket",
+      "source": "Order",
+      "target": "SupportTicket",
+      "source_col": "order_id",
+      "target_col": "order_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "ticket_about_order"
+    },
+    {
+      "name": "return_has_ticket",
+      "source": "ReturnRMA",
+      "target": "SupportTicket",
+      "source_col": "return_id",
+      "target_col": "return_id",
+      "cardinality": "one_to_many",
+      "inverse_name": "ticket_about_return"
+    }
+  ],
+  "derived_concepts": {
+    "DefectiveRiskSupplier": {
+      "base_object": "Supplier",
+      "axiom": "Supplier selling >= 100 order line items whose defective return rate (DEFECTIVE returns / items sold) is >= 10.0%.\n",
+      "description": "Identifies upstream vendors causing systemic product quality failures, RMAs, and 1-star reviews."
+    },
+    "SLABottleneckRoute": {
+      "base_object": "Warehouse",
+      "axiom": "(Warehouse, Carrier, ServiceLevel) shipping lane with >= 100 shipments where late or delayed shipments (shipment_status = 'DELAYED' OR delivered_at > estimated_delivery_at) >= 20.0%.\n",
+      "description": "Pinpoints regional warehouse + carrier combinations breaching customer delivery SLAs."
+    },
+    "AtRiskVIPCustomer": {
+      "base_object": "Customer",
+      "axiom": "Customer in VIP or GOLD loyalty tier with >= 1 unresolved SupportTicket (OPEN, IN_PROGRESS, WAITING_CUSTOMER) or >= 2 defective/late-delivery tickets.\n",
+      "description": "High-LTV customers experiencing active service friction requiring retention intervention."
+    },
+    "LowStockVariant": {
+      "base_object": "InventoryLevel",
+      "axiom": "Active SKUVariant at an active Warehouse where available stock (quantity_on_hand - quantity_reserved) <= reorder_point.\n",
+      "description": "Inventory positions at immediate risk of stockout requiring replenishment POs."
+    },
+    "NegativeSentimentProduct": {
+      "base_object": "Product",
+      "axiom": "Product with >= 8 PUBLISHED reviews and average star rating < 2.60.\n",
+      "description": "Catalog items suffering severe buyer dissatisfaction, often linked to upstream supplier defects."
+    }
+  },
+  "metrics": {
+    "gross_merchandise_value": {
+      "label": "Gross Merchandise Value (GMV)",
+      "unit": "USD",
+      "formula_doc": "SUM(orders.subtotal_amount) excluding CANCELLED orders",
+      "allowed_dimensions": [
+        "segment",
+        "sales_channel",
+        "region",
+        "month",
+        "order_status"
+      ]
+    },
+    "net_revenue": {
+      "label": "Net Realized Revenue",
+      "unit": "USD",
+      "formula_doc": "SUM(orders.subtotal_amount - orders.discount_amount) - SUM(refunded returns.refund_amount) for non-cancelled orders",
+      "allowed_dimensions": [
+        "segment",
+        "sales_channel",
+        "region",
+        "month"
+      ]
+    },
+    "contribution_margin": {
+      "label": "Product Contribution Margin",
+      "unit": "USD",
+      "formula_doc": "SUM((oi.unit_list_price - oi.unit_cost_snapshot) * oi.quantity - oi.line_discount_amount) for DELIVERED/SHIPPED items",
+      "allowed_dimensions": [
+        "category",
+        "brand",
+        "supplier",
+        "warehouse"
+      ]
+    },
+    "defective_return_rate_pct": {
+      "label": "Defective Return Rate (%)",
+      "unit": "PERCENT",
+      "formula_doc": "100.0 * COUNT(returns WHERE reason_code='DEFECTIVE') / COUNT(order_items)",
+      "allowed_dimensions": [
+        "supplier",
+        "category",
+        "brand",
+        "product"
+      ]
+    },
+    "shipment_sla_breach_pct": {
+      "label": "Shipment SLA Breach Rate (%)",
+      "unit": "PERCENT",
+      "formula_doc": "100.0 * COUNT(shipments WHERE shipment_status='DELAYED' OR delivered_at > estimated_delivery_at) / COUNT(shipments)",
+      "allowed_dimensions": [
+        "warehouse",
+        "carrier",
+        "service_level",
+        "region"
+      ]
+    }
+  },
+  "action_types": {
+    "put_supplier_on_hold": {
+      "target_object": "Supplier",
+      "parameters": {
+        "supplier_code": "Unique supplier code (e.g. SUP-019)",
+        "reason": "Audit justification for placing vendor on hold"
+      },
+      "preconditions": [
+        "Supplier must exist and not be TERMINATED.",
+        "Supplier must currently be ACTIVE (not already ON_HOLD).",
+        "Supplier defective_return_rate_pct MUST be >= 10.0% across >= 100 sold items."
+      ],
+      "side_effects": [
+        "Sets suppliers.status = 'ON_HOLD'",
+        "Writes immutable audit record to ontology_action_log"
+      ]
+    },
+    "escalate_vip_ticket": {
+      "target_object": "SupportTicket",
+      "parameters": {
+        "ticket_number": "Support ticket number (e.g. TCK-2026-000123)",
+        "escalation_note": "Summary for priority support queue"
+      },
+      "preconditions": [
+        "Ticket must exist and ticket_status IN ('OPEN', 'IN_PROGRESS', 'WAITING_CUSTOMER').",
+        "Customer segment must be VIP or GOLD (or linked order total_amount >= 500.00)."
+      ],
+      "side_effects": [
+        "Sets support_tickets.priority = 'URGENT' and ticket_status = 'IN_PROGRESS'",
+        "Writes immutable audit record to ontology_action_log"
+      ]
+    },
+    "approve_return_refund": {
+      "target_object": "ReturnRMA",
+      "parameters": {
+        "rma_number": "RMA identifier (e.g. RMA-2026-000100)"
+      },
+      "preconditions": [
+        "ReturnRMA must exist and return_status IN ('REQUESTED', 'APPROVED', 'RECEIVED').",
+        "If Product.is_returnable == 0, ReturnRMA.reason_code MUST be DEFECTIVE or DAMAGED_IN_TRANSIT."
+      ],
+      "side_effects": [
+        "Computes pro-rata refund_amount from OrderItem.line_total_amount and sets return_status = 'REFUNDED'",
+        "Writes immutable audit record to ontology_action_log"
+      ]
+    },
+    "trigger_inventory_restock": {
+      "target_object": "InventoryLevel",
+      "parameters": {
+        "warehouse_code": "Warehouse code (e.g. WH-US-EAST)",
+        "sku": "SKU identifier (e.g. SKU-0001-00001)"
+      },
+      "preconditions": [
+        "InventoryLevel must exist for (warehouse_code, sku).",
+        "Available stock (quantity_on_hand - quantity_reserved) MUST be <= reorder_point."
+      ],
+      "side_effects": [
+        "Increments quantity_on_hand by reorder_quantity and updates last_restocked_at = NOW()",
+        "Writes immutable audit record to ontology_action_log"
+      ]
+    }
+  }
+}

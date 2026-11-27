@@ -1,0 +1,759 @@
+<?php
+declare(strict_types=1);
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('X-Content-Type-Options: nosniff');
+
+// Enforce strict same-origin policy (no wildcard CORS)
+$requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($requestOrigin !== '') {
+    $originHost = strtolower((string)parse_url($requestOrigin, PHP_URL_HOST));
+    $serverHost = strtolower(explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0]);
+    if ($originHost === '' || $originHost !== $serverHost) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'Cross-origin requests are not permitted.']);
+        exit;
+    }
+    header("Access-Control-Allow-Origin: {$requestOrigin}");
+    header('Access-Control-Allow-Credentials: true');
+    header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
+    header('Vary: Origin');
+}
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
+    http_response_code(204);
+    exit;
+}
+
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/OntologyEngine.php';
+
+/**
+ * OpenAI / DeepSeek Function-Calling Tool Definitions (7 Governed Ontology Tools)
+ */
+function getOntologyToolSchemas(): array
+{
+    return [
+        [
+            'type' => 'function',
+            'function' => [
+                'name' => 'describe_ontology',
+                'description' => 'List all 18 Ontology Object Types, Derived Concepts, Governed Metrics, and Action Types.',
+                'parameters' => ['type' => 'object', 'properties' => new stdClass()],
+            ],
+        ],
+        [
+            'type' => 'function',
+            'function' => [
+                'name' => 'count_or_list_objects',
+                'description' => 'Count total instances, group counts by a column, or list sample rows for any Object Type (Customer, Warehouse, Supplier, Product, SKUVariant, Order, OrderItem, Payment, Shipment, ReturnRMA, ProductReview, SupportTicket, Category, Brand, Promotion, CustomerSegment, Address, InventoryLevel).',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'object_type' => ['type' => 'string', 'description' => 'Exact Ontology Object Type name, e.g. Customer, Warehouse, Order, Supplier'],
+                        'group_by_column' => ['type' => 'string', 'description' => 'Optional column to group counts by, e.g. account_status, region, order_status, sales_channel'],
+                        'status_filter' => ['type' => 'string', 'description' => 'Optional status filter value'],
+                        'limit' => ['type' => 'integer', 'default' => 12],
+                    ],
+                    'required' => ['object_type'],
+                ],
+            ],
+        ],
+        [
+            'type' => 'function',
+            'function' => [
+                'name' => 'get_object',
+                'description' => 'Fetch a single Ontology Object instance by primary key ID or business key (e.g. SUP-019, WH-US-WEST, ORD-..., TCK-..., RMA-...) along with linked object counts.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'object_type' => ['type' => 'string'],
+                        'identifier' => ['type' => 'string'],
+                    ],
+                    'required' => ['object_type', 'identifier'],
+                ],
+            ],
+        ],
+        [
+            'type' => 'function',
+            'function' => [
+                'name' => 'traverse_links',
+                'description' => 'Traverse multi-hop causal links in the Ontology Graph from a source object instance to any connected target Object Type (e.g. Supplier SUP-019 -> SupportTicket, or Warehouse WH-US-WEST -> Shipment).',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'source_type' => ['type' => 'string'],
+                        'identifier' => ['type' => 'string'],
+                        'target_type' => ['type' => 'string'],
+                        'target_status_filter' => ['type' => 'string'],
+                        'limit' => ['type' => 'integer', 'default' => 10],
+                    ],
+                    'required' => ['source_type', 'identifier', 'target_type'],
+                ],
+            ],
+        ],
+        [
+            'type' => 'function',
+            'function' => [
+                'name' => 'query_concept',
+                'description' => 'Evaluate a formal axiom-backed Derived Concept: DefectiveRiskSupplier, SLABottleneckRoute, AtRiskVIPCustomer, LowStockVariant, or NegativeSentimentProduct.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'concept_name' => [
+                            'type' => 'string',
+                            'enum' => [
+                                'DefectiveRiskSupplier',
+                                'SLABottleneckRoute',
+                                'AtRiskVIPCustomer',
+                                'LowStockVariant',
+                                'NegativeSentimentProduct',
+                            ],
+                        ],
+                        'limit' => ['type' => 'integer', 'default' => 10],
+                    ],
+                    'required' => ['concept_name'],
+                ],
+            ],
+        ],
+        [
+            'type' => 'function',
+            'function' => [
+                'name' => 'compute_metric',
+                'description' => 'Compute a governed canonical business metric: gross_merchandise_value, net_revenue, contribution_margin, defective_return_rate_pct, or shipment_sla_breach_pct.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'metric_name' => [
+                            'type' => 'string',
+                            'enum' => [
+                                'gross_merchandise_value',
+                                'net_revenue',
+                                'contribution_margin',
+                                'defective_return_rate_pct',
+                                'shipment_sla_breach_pct',
+                            ],
+                        ],
+                        'group_by' => ['type' => 'string', 'description' => 'Dimension: segment, sales_channel, region, month, order_status, category, brand, supplier, warehouse, carrier, service_level'],
+                        'limit' => ['type' => 'integer', 'default' => 10],
+                    ],
+                    'required' => ['metric_name'],
+                ],
+            ],
+        ],
+        [
+            'type' => 'function',
+            'function' => [
+                'name' => 'execute_action',
+                'description' => 'Validate ontology precondition axioms and simulate (dry_run=true) or commit (dry_run=false) a governed action: put_supplier_on_hold, escalate_vip_ticket, approve_return_refund, trigger_inventory_restock.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'action_name' => [
+                            'type' => 'string',
+                            'enum' => [
+                                'put_supplier_on_hold',
+                                'escalate_vip_ticket',
+                                'approve_return_refund',
+                                'trigger_inventory_restock',
+                            ],
+                        ],
+                        'parameters' => ['type' => 'object'],
+                        'dry_run' => ['type' => 'boolean', 'default' => true],
+                    ],
+                    'required' => ['action_name', 'parameters'],
+                ],
+            ],
+        ],
+    ];
+}
+
+function dispatchOntologyTool(OntologyEngine $engine, string $name, array $args, bool $allowCommit): array
+{
+    return match ($name) {
+        'describe_ontology' => $engine->describeOntology(),
+        'count_or_list_objects' => $engine->countOrListObjects(
+            (string)($args['object_type'] ?? ''),
+            isset($args['group_by_column']) ? (string)$args['group_by_column'] : null,
+            isset($args['status_filter']) ? (string)$args['status_filter'] : null,
+            (int)($args['limit'] ?? 12)
+        ),
+        'get_object' => $engine->getObject((string)($args['object_type'] ?? ''), (string)($args['identifier'] ?? '')),
+        'traverse_links' => $engine->traverseLinks(
+            (string)($args['source_type'] ?? ''),
+            (string)($args['identifier'] ?? ''),
+            (string)($args['target_type'] ?? ''),
+            isset($args['target_status_filter']) ? (string)$args['target_status_filter'] : null,
+            (int)($args['limit'] ?? 10)
+        ),
+        'query_concept' => $engine->queryConcept((string)($args['concept_name'] ?? ''), (int)($args['limit'] ?? 10)),
+        'compute_metric' => $engine->computeMetric(
+            (string)($args['metric_name'] ?? ''),
+            isset($args['group_by']) ? (string)$args['group_by'] : null,
+            (int)($args['limit'] ?? 10)
+        ),
+        'execute_action' => $engine->executeAction(
+            (string)($args['action_name'] ?? ''),
+            (array)($args['parameters'] ?? []),
+            $allowCommit ? (bool)($args['dry_run'] ?? true) : true
+        ),
+        default => throw new InvalidArgumentException("Unknown ontology tool '{$name}'"),
+    };
+}
+
+/**
+ * Hardcoded HTTPS-only DeepSeek API client (prevents SSRF and backend API key exfiltration).
+ */
+function callDeepSeekApi(string $apiKey, string $model, array $messages): array
+{
+    $url = 'https://api.deepseek.com/chat/completions';
+    $payload = json_encode([
+        'model'       => $model,
+        'messages'    => $messages,
+        'tools'       => getOntologyToolSchemas(),
+        'temperature' => 0.1,
+    ], JSON_THROW_ON_ERROR);
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST            => true,
+        CURLOPT_POSTFIELDS      => $payload,
+        CURLOPT_RETURNTRANSFER  => true,
+        CURLOPT_TIMEOUT         => 75,
+        CURLOPT_CONNECTTIMEOUT  => 10,
+        CURLOPT_FOLLOWLOCATION  => false,
+        CURLOPT_PROTOCOLS       => CURLPROTO_HTTPS,
+        CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+        CURLOPT_SSL_VERIFYPEER  => true,
+        CURLOPT_SSL_VERIFYHOST  => 2,
+        CURLOPT_HTTPHEADER      => [
+            'Content-Type: application/json',
+            'Authorization: Bearer ' . $apiKey,
+        ],
+    ]);
+    $raw = curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err = curl_error($ch);
+
+    if ($raw === false) {
+        error_log("[OntologyOS] DeepSeek cURL error: {$err}");
+        throw new RuntimeException('Unable to reach the DeepSeek AI service.');
+    }
+    if ($status < 200 || $status >= 300) {
+        error_log("[OntologyOS] DeepSeek HTTP {$status}: " . substr((string)$raw, 0, 300));
+        throw new RuntimeException("DeepSeek AI service returned HTTP {$status}.");
+    }
+    return json_decode((string)$raw, true, 512, JSON_THROW_ON_ERROR);
+}
+
+/**
+ * Smart built-in Ontology Router fallback when DeepSeek API key is absent.
+ */
+function runBuiltInOntologyRouter(OntologyEngine $engine, string $query, bool $allowCommit): array
+{
+    $q = strtolower(trim($query));
+    $trace = [];
+    $allNodes = [];
+    $allEdges = [];
+
+    $invoke = static function (string $toolName, array $args) use ($engine, $allowCommit, &$trace, &$allNodes, &$allEdges): array {
+        $t0 = microtime(true);
+        $res = dispatchOntologyTool($engine, $toolName, $args, $allowCommit);
+        $ms = round((microtime(true) - $t0) * 1000, 1);
+        foreach ($res['nodes_visited'] ?? [] as $n) {
+            $allNodes[$n] = true;
+        }
+        foreach ($res['edges_visited'] ?? [] as $e) {
+            $allEdges[$e] = true;
+        }
+        $trace[] = [
+            'tool'         => $toolName,
+            'arguments'    => $args,
+            'latency_ms'   => $ms,
+            'compiled_sql' => $res['compiled_sql'] ?? null,
+            'status'       => $res['status'] ?? 'OK',
+            'result'       => $res,
+        ];
+        return $res;
+    };
+
+    $md = [];
+
+    if (preg_match('/\b(hold|suspend|block)\b.*?\b(sup-\d{3})\b/i', $query, $m) || preg_match('/\b(sup-\d{3})\b.*?\b(hold|suspend|block)\b/i', $query, $m)) {
+        $scode = strtoupper(str_starts_with(strtoupper($m[1]), 'SUP-') ? $m[1] : $m[2]);
+        $dryRun = !($allowCommit && str_contains($q, 'commit'));
+        $res = $invoke('execute_action', [
+            'action_name' => 'put_supplier_on_hold',
+            'parameters'  => ['supplier_code' => $scode, 'reason' => "Requested via Ontology Console: {$query}"],
+            'dry_run'     => $dryRun,
+        ]);
+        if ($res['status'] === 'ACTION_BLOCKED_BY_AXIOM') {
+            $md[] = "### Guardrail Verdict: `ACTION_BLOCKED_BY_AXIOM`\n";
+            $md[] = "**Ontology Precondition Failed:** {$res['violation']}\n";
+            if (!empty($res['evidence'])) {
+                $ev = $res['evidence'];
+                $md[] = "| Supplier | Current Status | Sold Units | Defective Returns | Defect Rate | Required Threshold |\n|---|---|---:|---:|---:|---:|";
+                $md[] = "| `{$ev['code']}` ({$ev['name']}) | `{$ev['status']}` | " . number_format((int)$ev['items_sold']) . " | {$ev['defective_returns']} | **{$ev['defective_rate_pct']}%** | `>= 10.0%` |";
+            }
+        } else {
+            $ev = $res['evidence'];
+            $md[] = "### Guardrail Verdict: `{$res['status']}`\n";
+            $md[] = "All formal Ontology preconditions for **`put_supplier_on_hold`** on **`{$ev['code']}` ({$ev['name']})** passed:\n";
+            $md[] = "- **Current Status:** `{$ev['status']}`\n- **Defective Return Rate:** **{$ev['defective_rate_pct']}%** (`{$ev['defective_returns']}` defective returns across `" . number_format((int)$ev['items_sold']) . "` sold items — exceeds `10.0%` axiom threshold).\n- **Proposed State Change:** `suppliers.status = 'ON_HOLD'`";
+        }
+        return ['answer' => implode("\n", $md), 'trace' => $trace, 'nodes_visited' => array_keys($allNodes), 'edges_visited' => array_keys($allEdges)];
+    }
+
+    if (preg_match('/\bescalate\b.*?\b(tck-\d{4}-\d+)\b/i', $query, $m)) {
+        $tnum = strtoupper($m[1]);
+        $res = $invoke('execute_action', [
+            'action_name' => 'escalate_vip_ticket',
+            'parameters'  => ['ticket_number' => $tnum, 'escalation_note' => 'VIP SLA breach escalation'],
+            'dry_run'     => true,
+        ]);
+        $md[] = "### Ticket Escalation Guardrail: `{$res['status']}`\n";
+        $md[] = isset($res['violation']) ? "**Blocked:** {$res['violation']}" : "Preconditions satisfied for **`{$tnum}`** -> ready to set `priority = URGENT`.";
+        return ['answer' => implode("\n", $md), 'trace' => $trace, 'nodes_visited' => array_keys($allNodes), 'edges_visited' => array_keys($allEdges)];
+    }
+
+    if (preg_match('/\b(sup-\d{3})\b/i', $query, $m) && (str_contains($q, 'trace') || str_contains($q, 'ticket') || str_contains($q, 'return') || str_contains($q, 'review') || str_contains($q, 'order') || str_contains($q, 'product'))) {
+        $scode = strtoupper($m[1]);
+        $target = 'SupportTicket';
+        if (str_contains($q, 'return') && !str_contains($q, 'ticket')) {
+            $target = 'ReturnRMA';
+        } elseif (str_contains($q, 'review')) {
+            $target = 'ProductReview';
+        } elseif (str_contains($q, 'product') && !str_contains($q, 'ticket')) {
+            $target = 'Product';
+        }
+        $obj = $invoke('get_object', ['object_type' => 'Supplier', 'identifier' => $scode]);
+        $tr  = $invoke('traverse_links', ['source_type' => 'Supplier', 'identifier' => $scode, 'target_type' => $target, 'limit' => 8]);
+
+        $p = $obj['properties'] ?? [];
+        $md[] = "### Multi-Hop Causal Lineage: `{$scode}` ({$p['name']}) -> `{$target}`\n";
+        $md[] = "- **Supplier Status:** `{$p['status']}` | **Reliability Score:** `{$p['reliability_score']}` | **Lead Time:** `{$p['lead_time_days']} days`";
+        $md[] = "- **Resolved {$tr['hop_count']}-Hop Ontology Path:** `" . implode(' -> ', $tr['semantic_hop_path']) . "`";
+        $md[] = "- **Total Downstream `{$target}` Objects Matched:** **" . number_format((int)$tr['total_matching_objects']) . "**\n";
+
+        if (!empty($tr['objects']) && $target === 'SupportTicket') {
+            $md[] = "| Ticket # | Issue Category | Priority | Status | Subject |\n|---|---|---|---|---|";
+            foreach (array_slice($tr['objects'], 0, 6) as $row) {
+                $md[] = "| `{$row['ticket_number']}` | `{$row['issue_category']}` | `{$row['priority']}` | `{$row['ticket_status']}` | {$row['subject']} |";
+            }
+        }
+        return ['answer' => implode("\n", $md), 'trace' => $trace, 'nodes_visited' => array_keys($allNodes), 'edges_visited' => array_keys($allEdges)];
+    }
+
+    if (str_contains($q, 'defect') || (str_contains($q, 'supplier') && (str_contains($q, 'risk') || str_contains($q, 'bad') || str_contains($q, 'active') || str_contains($q, 'return') || str_contains($q, 'hold')))) {
+        $res = $invoke('query_concept', ['concept_name' => 'DefectiveRiskSupplier', 'limit' => 10]);
+        $md[] = "### Derived Concept: `DefectiveRiskSupplier`\n";
+        $md[] = "> **Ontology Axiom:** {$res['formal_axiom']}\n";
+        $md[] = "| Supplier Code | Name | Status | Reliability | Sold Units | Defective Returns | Defect Rate |\n|---|---|---|---:|---:|---:|---:|";
+        foreach ($res['instances'] as $r) {
+            $badge = $r['current_status'] === 'ACTIVE' ? '**`ACTIVE` (Action Needed)**' : "`{$r['current_status']}`";
+            $md[] = "| `{$r['supplier_code']}` | {$r['supplier_name']} | {$badge} | {$r['reliability_score']} | " . number_format((int)$r['items_sold']) . " | {$r['defective_returns']} | **{$r['defective_return_rate_pct']}%** |";
+        }
+        $md[] = "\n**Insight:** `SUP-019` (*NovaFab Global Textiles*) has a **17.97%** defective return rate across **2,103** sold items and is still **`ACTIVE`** — eligible for `put_supplier_on_hold`.";
+        return ['answer' => implode("\n", $md), 'trace' => $trace, 'nodes_visited' => array_keys($allNodes), 'edges_visited' => array_keys($allEdges)];
+    }
+
+    if (str_contains($q, 'sla') || str_contains($q, 'delay') || str_contains($q, 'late') || str_contains($q, 'bottleneck') || str_contains($q, 'carrier') || str_contains($q, 'vip')) {
+        if (str_contains($q, 'sla') || str_contains($q, 'delay') || str_contains($q, 'late') || str_contains($q, 'bottleneck') || str_contains($q, 'route') || str_contains($q, 'shipping')) {
+            $routes = $invoke('query_concept', ['concept_name' => 'SLABottleneckRoute', 'limit' => 6]);
+            $md[] = "### Derived Concept: `SLABottleneckRoute`\n";
+            $md[] = "| Warehouse | Region | Carrier | Service Level | Breached / Total | SLA Breach Rate |\n|---|---|---|---|---:|---:|";
+            foreach ($routes['instances'] as $r) {
+                $md[] = "| `{$r['warehouse_code']}` | `{$r['region']}` | `{$r['carrier']}` | `{$r['service_level']}` | {$r['breached_shipments']} / {$r['total_shipments']} | **{$r['sla_breach_rate_pct']}%** |";
+            }
+            $md[] = "";
+        }
+        if (str_contains($q, 'vip') || str_contains($q, 'risk')) {
+            $vips = $invoke('query_concept', ['concept_name' => 'AtRiskVIPCustomer', 'limit' => 6]);
+            $md[] = "### Derived Concept: `AtRiskVIPCustomer`\n";
+            $md[] = "| Tier | Customer | Email | Lifetime Spend | Open Tickets | Delay/Defect Tickets |\n|---|---|---|---:|---:|---:|";
+            foreach ($vips['instances'] as $v) {
+                $md[] = "| `{$v['loyalty_tier']}` | {$v['customer_name']} | `{$v['email']}` | \$" . number_format((float)$v['lifetime_spend_usd'], 2) . " | **{$v['open_tickets']}** | {$v['defect_or_delay_tickets']} |";
+            }
+        }
+        return ['answer' => implode("\n", $md), 'trace' => $trace, 'nodes_visited' => array_keys($allNodes), 'edges_visited' => array_keys($allEdges)];
+    }
+
+    if (str_contains($q, 'revenue') || str_contains($q, 'gmv') || str_contains($q, 'margin') || str_contains($q, 'sales')) {
+        $dim = str_contains($q, 'channel') ? 'sales_channel' : (str_contains($q, 'region') ? 'region' : (str_contains($q, 'month') ? 'month' : 'segment'));
+        if (str_contains($q, 'margin')) {
+            $mDim = str_contains($q, 'supplier') ? 'supplier' : (str_contains($q, 'warehouse') ? 'warehouse' : 'category');
+            $m = $invoke('compute_metric', ['metric_name' => 'contribution_margin', 'group_by' => $mDim, 'limit' => 8]);
+            $md[] = "### Governed Metric: `{$m['label']}` (by `{$mDim}`)\n> Formula: `{$m['formula']}`\n";
+            $md[] = "| Dimension | Units Sold | Contribution Margin (USD) |\n|---|---:|---:|";
+            foreach ($m['results'] as $r) {
+                $md[] = "| {$r['dimension_value']} | " . number_format((int)$r['units_sold']) . " | **\$" . number_format((float)$r['metric_value'], 2) . "** |";
+            }
+        } else {
+            $rev = $invoke('compute_metric', ['metric_name' => 'net_revenue', 'group_by' => $dim, 'limit' => 10]);
+            $gmv = $invoke('compute_metric', ['metric_name' => 'gross_merchandise_value', 'group_by' => $dim, 'limit' => 10]);
+            $gmvMap = [];
+            foreach ($gmv['results'] as $gr) {
+                $gmvMap[$gr['dimension_value']] = $gr['metric_value'];
+            }
+            $md[] = "### Governed Financial Metrics by `{$dim}`\n";
+            $md[] = "| " . ucfirst($dim) . " | Non-Cancelled Orders | GMV (USD) | Net Realized Revenue (USD) |\n|---|---:|---:|---:|";
+            foreach ($rev['results'] as $r) {
+                $g = (float)($gmvMap[$r['dimension_value']] ?? 0);
+                $md[] = "| `{$r['dimension_value']}` | " . number_format((int)$r['orders_count']) . " | \$" . number_format($g, 2) . " | **\$" . number_format((float)$r['metric_value'], 2) . "** |";
+            }
+        }
+        return ['answer' => implode("\n", $md), 'trace' => $trace, 'nodes_visited' => array_keys($allNodes), 'edges_visited' => array_keys($allEdges)];
+    }
+
+    if (str_contains($q, 'stock') || str_contains($q, 'inventory') || str_contains($q, 'reorder')) {
+        $inv = $invoke('query_concept', ['concept_name' => 'LowStockVariant', 'limit' => 8]);
+        $md[] = "### Derived Concept: `LowStockVariant`\n";
+        $md[] = "| Warehouse | SKU | Product | On Hand | Reserved | Available | Reorder Point |\n|---|---|---|---:|---:|---:|---:|";
+        foreach ($inv['instances'] as $r) {
+            $md[] = "| `{$r['warehouse_code']}` | `{$r['sku']}` | {$r['product_name']} | {$r['quantity_on_hand']} | {$r['quantity_reserved']} | **{$r['available_units']}** | {$r['reorder_point']} |";
+        }
+        return ['answer' => implode("\n", $md), 'trace' => $trace, 'nodes_visited' => array_keys($allNodes), 'edges_visited' => array_keys($allEdges)];
+    }
+
+    $entityKeywords = [
+        'customer'  => ['Customer', 'account_status'],
+        'warehouse' => ['Warehouse', 'region'],
+        'supplier'  => ['Supplier', 'status'],
+        'product'   => ['Product', 'lifecycle_status'],
+        'variant'   => ['SKUVariant', null],
+        'sku'       => ['SKUVariant', null],
+        'order'     => ['Order', 'order_status'],
+        'shipment'  => ['Shipment', 'shipment_status'],
+        'return'    => ['ReturnRMA', 'reason_code'],
+        'review'    => ['ProductReview', 'sentiment_label'],
+        'ticket'    => ['SupportTicket', 'issue_category'],
+        'category'  => ['Category', 'level_depth'],
+        'brand'     => ['Brand', 'country_code'],
+        'promotion' => ['Promotion', 'discount_type'],
+        'payment'   => ['Payment', 'payment_method'],
+    ];
+
+    $matchedAny = false;
+    foreach ($entityKeywords as $kw => [$objType, $defaultGrp]) {
+        if (str_contains($q, $kw)) {
+            $matchedAny = true;
+            $res = $invoke('count_or_list_objects', [
+                'object_type'     => $objType,
+                'group_by_column' => $defaultGrp,
+                'limit'           => 10,
+            ]);
+            $md[] = "### Ontology Object: `{$objType}` — **" . number_format((int)$res['total_count']) . "** Total Records\n";
+            if (!empty($res['breakdown'])) {
+                $md[] = "| `{$defaultGrp}` | Count |\n|---|---:|";
+                foreach ($res['breakdown'] as $b) {
+                    $md[] = "| `{$b['group_value']}` | " . number_format((int)$b['count']) . " |";
+                }
+                $md[] = "";
+            }
+            if ($objType === 'Warehouse' && !empty($res['sample_rows'])) {
+                $md[] = "| Code | Name | City | Country | Region | Capacity |\n|---|---|---|---|---|---:|";
+                foreach ($res['sample_rows'] as $w) {
+                    $md[] = "| `{$w['code']}` | {$w['name']} | {$w['city']} | `{$w['country_code']}` | `{$w['region']}` | " . number_format((int)$w['max_capacity_units']) . " |";
+                }
+                $md[] = "";
+            }
+        }
+    }
+
+    if ($matchedAny) {
+        return ['answer' => implode("\n", $md), 'trace' => $trace, 'nodes_visited' => array_keys($allNodes), 'edges_visited' => array_keys($allEdges)];
+    }
+
+    $invoke('describe_ontology', []);
+    $md[] = "### Enterprise E-Commerce Ontology Overview\n";
+    $md[] = "- **18 Governed Object Types** across 6 bounded domains (`270,280` live MySQL rows)\n- **25 Bidirectional Semantic Links** with causal Dijkstra pathfinding\n- **5 Derived Concepts:** `DefectiveRiskSupplier`, `SLABottleneckRoute`, `AtRiskVIPCustomer`, `LowStockVariant`, `NegativeSentimentProduct`\n- **4 Guarded Actions:** `put_supplier_on_hold`, `escalate_vip_ticket`, `approve_return_refund`, `trigger_inventory_restock`";
+    return ['answer' => implode("\n", $md), 'trace' => $trace, 'nodes_visited' => array_keys($allNodes), 'edges_visited' => array_keys($allEdges)];
+}
+
+try {
+    startOntologySession();
+    $clientIp = getClientIpAddress();
+    $env = loadOntologyEnv();
+
+    $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+    $action = (string)($_GET['action'] ?? '');
+
+    // 1. Auth Status Check (no DB connection required)
+    if ($method === 'GET' && $action === 'auth_status') {
+        enforceIpRateLimit('auth_status', $clientIp, 60, 60);
+        if (!empty($_SESSION['ont_auth'])) {
+            if (empty($_SESSION['csrf_token'])) {
+                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+            }
+            echo json_encode([
+                'ok'            => true,
+                'authenticated' => true,
+                'login_id'      => (string)($_SESSION['ont_user'] ?? ''),
+                'csrf_token'    => (string)$_SESSION['csrf_token'],
+            ], JSON_UNESCAPED_SLASHES);
+        } else {
+            echo json_encode(['ok' => true, 'authenticated' => false], JSON_UNESCAPED_SLASHES);
+        }
+        exit;
+    }
+
+    // 2. Login Endpoint (IP rate-limited to block brute-forcing)
+    if ($method === 'POST' && $action === 'login') {
+        enforceIpRateLimit('login_attempt', $clientIp, 8, 600); // Max 8 attempts per 10 minutes per IP
+
+        $rawLogin = file_get_contents('php://input', false, null, 0, 4096) ?: '{}';
+        $loginBody = json_decode($rawLogin, true, 16, JSON_THROW_ON_ERROR);
+        $submittedId   = trim((string)($loginBody['login_id'] ?? ''));
+        $submittedPass = (string)($loginBody['password'] ?? '');
+
+        $expectedId   = trim((string)($env['APP_LOGIN_ID'] ?? ''));
+        $expectedPass = (string)($env['APP_PASSWORD'] ?? '');
+        $expectedHash = trim((string)($env['APP_PASSWORD_HASH'] ?? ''));
+
+        if ($expectedId === '' || ($expectedPass === '' && $expectedHash === '')) {
+            http_response_code(503);
+            echo json_encode(['ok' => false, 'error' => 'Server login credentials are not configured.']);
+            exit;
+        }
+
+        $idMatches = hash_equals($expectedId, $submittedId);
+        $passMatches = $expectedHash !== ''
+            ? password_verify($submittedPass, $expectedHash)
+            : hash_equals($expectedPass, $submittedPass);
+
+        if (!$idMatches || !$passMatches) {
+            usleep(250000); // 250ms brute-force throttle
+            http_response_code(401);
+            echo json_encode(['ok' => false, 'error' => 'Invalid Login ID or password.']);
+            exit;
+        }
+
+        session_regenerate_id(true);
+        $_SESSION['ont_auth']   = true;
+        $_SESSION['ont_user']   = $expectedId;
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+
+        echo json_encode([
+            'ok'            => true,
+            'authenticated' => true,
+            'login_id'      => $expectedId,
+            'csrf_token'    => $_SESSION['csrf_token'],
+        ], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    // 3. Logout Endpoint
+    if ($method === 'POST' && $action === 'logout') {
+        $csrfHeader = (string)($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+        if (!empty($_SESSION['csrf_token']) && !hash_equals((string)$_SESSION['csrf_token'], $csrfHeader)) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'error' => 'Invalid CSRF token.']);
+            exit;
+        }
+        $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $p = session_get_cookie_params();
+            setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'], $p['secure'], $p['httponly']);
+        }
+        session_destroy();
+        echo json_encode(['ok' => true, 'authenticated' => false]);
+        exit;
+    }
+
+    // 4. Require Authenticated Session for All Schema & Query Endpoints
+    if (empty($_SESSION['ont_auth'])) {
+        http_response_code(401);
+        echo json_encode([
+            'ok'            => false,
+            'authenticated' => false,
+            'error'         => 'Authentication required. Please sign in.',
+        ], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    $pdo = createPdoConnection($env);
+    $engine = new OntologyEngine($pdo);
+
+    // 5. Authenticated Schema Endpoint (no internal DB host/name leaked)
+    if ($method === 'GET') {
+        enforceIpRateLimit('ontology_schema', $clientIp, 30, 60);
+        echo json_encode([
+            'ok'               => true,
+            'has_env_deepseek' => !empty($env['DEEPSEEK_API_KEY']),
+            'login_id'         => (string)($_SESSION['ont_user'] ?? ''),
+            'ontology'         => $engine->getFullSpec(),
+        ], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    if ($method !== 'POST') {
+        http_response_code(405);
+        echo json_encode(['ok' => false, 'error' => 'Method not allowed.']);
+        exit;
+    }
+
+    // 6. Verify CSRF Token & Per-IP Query Rate Limit (15 queries / 60s per IP)
+    $csrfHeader = (string)($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+    if (empty($_SESSION['csrf_token']) || !hash_equals((string)$_SESSION['csrf_token'], $csrfHeader)) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'Invalid or expired session token. Please refresh and sign in again.']);
+        exit;
+    }
+
+    enforceIpRateLimit('ontology_query', $clientIp, 15, 60);
+
+    $rawBody = file_get_contents('php://input', false, null, 0, 16385) ?: '{}';
+    if (strlen($rawBody) > 16384) {
+        http_response_code(413);
+        echo json_encode(['ok' => false, 'error' => 'Request payload too large (max 16 KB).']);
+        exit;
+    }
+
+    $body = json_decode($rawBody, true, 32, JSON_THROW_ON_ERROR);
+    $query       = trim((string)($body['query'] ?? ''));
+    $allowCommit = (bool)($body['allow_commit'] ?? false);
+
+    if ($query === '') {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Query text is required.']);
+        exit;
+    }
+    if (mb_strlen($query) > 600) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Query is too long (maximum 600 characters).']);
+        exit;
+    }
+
+    // Strictly backend-only DeepSeek key, hardcoded endpoint, and allowlisted model
+    $apiKey        = trim((string)($env['DEEPSEEK_API_KEY'] ?? ''));
+    $allowedModels = ['deepseek-chat'];
+    $envModel      = trim((string)($env['DEEPSEEK_MODEL'] ?? 'deepseek-chat'));
+    $model         = in_array($envModel, $allowedModels, true) ? $envModel : 'deepseek-chat';
+
+    $reqStart = microtime(true);
+
+    if ($apiKey === '') {
+        $out = runBuiltInOntologyRouter($engine, $query, $allowCommit);
+        echo json_encode([
+            'ok'               => true,
+            'mode'             => 'ontology_router',
+            'model'            => 'Ontology Deterministic Router',
+            'answer'           => $out['answer'],
+            'trace'            => $out['trace'],
+            'nodes_visited'    => $out['nodes_visited'],
+            'edges_visited'    => $out['edges_visited'],
+            'total_latency_ms' => round((microtime(true) - $reqStart) * 1000, 1),
+        ], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    $systemPrompt = <<<PROMPT
+You are an Enterprise Ontology AI Analyst operating over a Palantir Foundry-style Semantic & Action Ontology backed by a live 270,280-row MySQL database (18 Object Types, 25 Link Types, 5 Derived Concepts, 5 Governed Metrics, 4 Guarded Actions).
+Rules:
+1. Always ground every count, metric, root-cause claim, and entity status by calling the Ontology tools (`count_or_list_objects`, `query_concept`, `compute_metric`, `get_object`, `traverse_links`). Never invent figures.
+2. Format responses in crisp GitHub-flavored Markdown using clean tables and bold highlights suitable for an executive dashboard.
+3. Before mutating state with `execute_action`, use `dry_run=true` unless the user explicitly instructs to commit. Highlight `ACTION_BLOCKED_BY_AXIOM` or `DRY_RUN_VALIDATED` clearly.
+PROMPT;
+
+    $messages = [
+        ['role' => 'system', 'content' => $systemPrompt],
+    ];
+    if (!empty($body['history']) && is_array($body['history'])) {
+        foreach (array_slice($body['history'], -6) as $h) {
+            if (!empty($h['role']) && !empty($h['content']) && in_array($h['role'], ['user', 'assistant'], true)) {
+                $messages[] = [
+                    'role'    => $h['role'],
+                    'content' => mb_substr((string)$h['content'], 0, 1500),
+                ];
+            }
+        }
+    }
+    $messages[] = ['role' => 'user', 'content' => $query];
+
+    $trace = [];
+    $allNodes = [];
+    $allEdges = [];
+    $finalAnswer = '';
+
+    for ($step = 1; $step <= 6; $step++) {
+        $resp = callDeepSeekApi($apiKey, $model, $messages);
+        $msg = $resp['choices'][0]['message'] ?? [];
+        $messages[] = $msg;
+
+        $toolCalls = $msg['tool_calls'] ?? [];
+        if (empty($toolCalls)) {
+            $finalAnswer = (string)($msg['content'] ?? '');
+            break;
+        }
+
+        foreach ($toolCalls as $tc) {
+            $fnName = (string)($tc['function']['name'] ?? '');
+            $fnArgs = json_decode((string)($tc['function']['arguments'] ?? '{}'), true) ?: [];
+            $t0 = microtime(true);
+            try {
+                $result = dispatchOntologyTool($engine, $fnName, $fnArgs, $allowCommit);
+                $status = $result['status'] ?? 'OK';
+            } catch (InvalidArgumentException $ex) {
+                $result = ['error' => $ex->getMessage()];
+                $status = 'ERROR';
+            } catch (Throwable $ex) {
+                error_log('[OntologyOS Tool Error] ' . $ex->getMessage());
+                $result = ['error' => 'Tool execution failed.'];
+                $status = 'ERROR';
+            }
+            $ms = round((microtime(true) - $t0) * 1000, 1);
+
+            foreach ($result['nodes_visited'] ?? [] as $n) {
+                $allNodes[$n] = true;
+            }
+            foreach ($result['edges_visited'] ?? [] as $e) {
+                $allEdges[$e] = true;
+            }
+
+            $trace[] = [
+                'tool'         => $fnName,
+                'arguments'    => $fnArgs,
+                'latency_ms'   => $ms,
+                'compiled_sql' => $result['compiled_sql'] ?? null,
+                'status'       => $status,
+                'result'       => $result,
+            ];
+
+            $messages[] = [
+                'role'         => 'tool',
+                'tool_call_id' => $tc['id'],
+                'content'      => json_encode($result, JSON_UNESCAPED_SLASHES),
+            ];
+        }
+    }
+
+    if ($finalAnswer === '') {
+        $finalAnswer = 'Completed ontology tool execution (reached maximum reasoning steps).';
+    }
+
+    echo json_encode([
+        'ok'               => true,
+        'mode'             => 'deepseek_llm',
+        'model'            => $model,
+        'answer'           => $finalAnswer,
+        'trace'            => $trace,
+        'nodes_visited'    => array_keys($allNodes),
+        'edges_visited'    => array_keys($allEdges),
+        'total_latency_ms' => round((microtime(true) - $reqStart) * 1000, 1),
+    ], JSON_UNESCAPED_SLASHES);
+} catch (JsonException $e) {
+    http_response_code(400);
+    echo json_encode(['ok' => false, 'error' => 'Invalid JSON request payload.']);
+} catch (InvalidArgumentException $e) {
+    http_response_code(400);
+    echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_SLASHES);
+} catch (Throwable $e) {
+    error_log('[OntologyOS Fatal] ' . $e->getMessage());
+    http_response_code(500);
+    echo json_encode([
+        'ok'    => false,
+        'error' => 'An internal server error occurred while processing the ontology query.',
+    ], JSON_UNESCAPED_SLASHES);
+}

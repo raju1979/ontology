@@ -1,0 +1,16 @@
+# Ontology OS Security Hardening (Apache / Hostinger LiteSpeed)
+Options -Indexes
+DirectoryIndex index.html index.php
+
+# Block hidden dot-files (.env, .htaccess, .git), raw schema file, and internal PHP libraries
+<FilesMatch "^(\.|ontology\.json$|config\.php$|OntologyEngine\.php$)">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+</IfModule>

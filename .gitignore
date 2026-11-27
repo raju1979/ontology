@@ -1,0 +1,27 @@
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+web/.env
+web/.env.*
+!web/.env.example
+
+# Deployment archives (contain web/.env)
+*.zip
+*.tar.gz
+*.tgz
+
+# Generated synthetic dataset (~56 MB; regenerate via `python generate_data.py`)
+data/
+
+# Python virtual environment & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

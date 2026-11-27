@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ontology OS — Enterprise Semantic &amp; Action AI Layer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/marked@14.1.3/marked.min.js" integrity="sha384-k8o8HikHweyzW55Wd3wl18ovJj6vHVYNQeQbeSM0fxx+0WiH4TcccOG9uz8Xd2JR" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.7/dist/purify.min.js" integrity="sha384-XQqX/4yiUGu+oyr87jvWzRuqBUK/adrY0DunhL+tID9m/9dwSpV8h9Fk/Sg6ifVQ" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --bg-base: #060a12;
+      --bg-panel: #0c1322;
+      --bg-card: #111b2e;
+      --bg-card-hover: #16223a;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-bright: rgba(56, 189, 248, 0.45);
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --cyan: #38bdf8;
+      --cyan-glow: rgba(56, 189, 248, 0.22);
+      --indigo: #818cf8;
+      --emerald: #10b981;
+      --emerald-bg: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --rose-bg: rgba(244, 63, 94, 0.15);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at 15% 0%, #0e1b33 0%, var(--bg-base) 55%);
+      color: var(--text-main);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    header {
+      height: 60px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(12, 19, 34, 0.88);
+      backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      z-index: 20;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      display: grid;
+      place-items: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 700;
+      font-size: 15px;
+      box-shadow: 0 0 20px rgba(56, 189, 248, 0.35);
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .header-pills {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+    }
+
+    .dot.router { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+    .dot.llm { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+
+    .btn-settings {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(99, 102, 241, 0.18));
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: var(--text-main);
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-settings:hover {
+      border-color: var(--cyan);
+      box-shadow: 0 0 16px var(--cyan-glow);
+    }
+
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 390px 1fr 400px;
+      min-height: 0;
+    }
+
+    @media (max-width: 1280px) {
+      .workspace { grid-template-columns: 330px 1fr 340px; }
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      border-right: 1px solid var(--border);
+      background: rgba(12, 19, 34, 0.55);
+    }
+
+    .panel:last-child { border-right: none; }
+
+    .panel-header {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .graph-wrap {
+      position: relative;
+      height: 390px;
+      border-bottom: 1px solid var(--border);
+      background: radial-gradient(circle at 50% 50%, rgba(30, 41, 59, 0.45), rgba(6, 10, 18, 0.9));
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    #ontologySvg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .graph-legend {
+      position: absolute;
+      bottom: 8px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--text-dim);
+      pointer-events: none;
+    }
+
+    .catalog-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px;
+    }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin: 10px 0 7px;
+    }
+    .section-label:first-child { margin-top: 0; }
+
+    .concept-card {
+      padding: 9px 11px;
+      border-radius: 8px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      margin-bottom: 7px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .concept-card:hover {
+      background: var(--bg-card-hover);
+      border-color: var(--border-bright);
+    }
+
+    .concept-name {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      font-weight: 600;
+      color: #e2e8f0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .concept-desc {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      line-height: 1.35;
+    }
+
+    .tag-mini {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(99, 102, 241, 0.18);
+      color: #a5b4fc;
+    }
+
+    .tag-mini.guard {
+      background: rgba(16, 185, 129, 0.16);
+      color: #6ee7b7;
+    }
+
+    .center-panel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: transparent;
+    }
+
+    .presets-bar {
+      padding: 11px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      background: rgba(12, 19, 34, 0.45);
+    }
+
+    .chip {
+      font-size: 11.5px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      cursor: pointer;
+      transition: all 0.14s ease;
+      white-space: nowrap;
+    }
+
+    .chip:hover {
+      border-color: var(--cyan);
+      color: #fff;
+      background: rgba(56, 189, 248, 0.12);
+    }
+
+    .chip.danger:hover {
+      border-color: var(--rose);
+      background: var(--rose-bg);
+    }
+
+    .chip.action:hover {
+      border-color: var(--emerald);
+      background: var(--emerald-bg);
+    }
+
+    .chat-feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .msg {
+      max-width: 94%;
+      padding: 15px 18px;
+      border-radius: 12px;
+      line-height: 1.55;
+      font-size: 13.5px;
+    }
+
+    .msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #0284c7, #4f46e5);
+      color: #fff;
+      font-weight: 500;
+      border-bottom-right-radius: 3px;
+    }
+
+    .msg.assistant {
+      align-self: flex-start;
+      width: 100%;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 3px;
+    }
+
+    .msg-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-bottom: 8px;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .md-body h3 {
+      font-size: 14.5px;
+      color: var(--cyan);
+      margin: 4px 0 10px;
+    }
+    .md-body p { margin: 7px 0; }
+    .md-body ul { margin: 6px 0 10px 18px; }
+    .md-body li { margin-bottom: 4px; }
+    .md-body blockquote {
+      border-left: 3px solid var(--indigo);
+      padding: 6px 12px;
+      margin: 8px 0 12px;
+      background: rgba(99, 102, 241, 0.08);
+      border-radius: 0 6px 6px 0;
+      color: #cbd5e1;
+      font-size: 12.5px;
+    }
+    .md-body code {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      padding: 1.5px 5px;
+      border-radius: 4px;
+      color: #7dd3fc;
+    }
+    .md-body table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0;
+      font-size: 12.5px;
+      background: rgba(6, 10, 18, 0.55);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .md-body th {
+      text-align: left;
+      padding: 8px 10px;
+      background: rgba(30, 41, 59, 0.75);
+      color: #94a3b8;
+      font-weight: 600;
+      font-size: 11.5px;
+      border-bottom: 1px solid var(--border);
+    }
+    .md-body td {
+      padding: 7.5px 10px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+    }
+    .md-body tr:last-child td { border-bottom: none; }
+
+    .composer {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border);
+      background: rgba(12, 19, 34, 0.85);
+      display: flex;
+      gap: 10px;
+    }
+
+    .composer input {
+      flex: 1;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 15px;
+      color: var(--text-main);
+      font-size: 13.5px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    .composer input:focus { border-color: var(--cyan); }
+
+    .btn-send {
+      background: linear-gradient(135deg, #0ea5e9, #4f46e5);
+      border: none;
+      border-radius: 10px;
+      padding: 0 20px;
+      color: #fff;
+      font-weight: 600;
+      font-size: 13.5px;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    .btn-send:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .trace-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .trace-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 12px;
+    }
+
+    .trace-card.blocked {
+      border-color: rgba(244, 63, 94, 0.55);
+      background: linear-gradient(180deg, rgba(244, 63, 94, 0.1), var(--bg-card));
+    }
+
+    .trace-card.validated {
+      border-color: rgba(16, 185, 129, 0.55);
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.1), var(--bg-card));
+    }
+
+    .trace-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 7px;
+    }
+
+    .trace-fn {
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+      color: var(--cyan);
+      font-size: 12px;
+    }
+
+    .badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--cyan);
+    }
+
+    .badge.blocked { background: var(--rose-bg); color: #fda4af; }
+    .badge.validated { background: var(--emerald-bg); color: #6ee7b7; }
+
+    .trace-args {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: #cbd5e1;
+      background: rgba(6, 10, 18, 0.65);
+      padding: 7px 9px;
+      border-radius: 6px;
+      word-break: break-word;
+      margin-bottom: 8px;
+    }
+
+    details { margin-top: 6px; }
+    summary {
+      cursor: pointer;
+      font-size: 11px;
+      color: var(--text-muted);
+      user-select: none;
+    }
+    summary:hover { color: var(--cyan); }
+
+    pre.sql-box {
+      margin-top: 6px;
+      padding: 8px;
+      border-radius: 6px;
+      background: #05080f;
+      border: 1px solid var(--border);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10.5px;
+      color: #93c5fd;
+      white-space: pre-wrap;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+
+    .ont-edge {
+      stroke: rgba(148, 163, 184, 0.18);
+      stroke-width: 1.2;
+      transition: all 0.3s ease;
+    }
+
+    .ont-edge.active {
+      stroke: var(--cyan);
+      stroke-width: 2.6;
+      stroke-dasharray: 6 4;
+      animation: dashFlow 0.9s linear infinite;
+      filter: drop-shadow(0 0 5px var(--cyan));
+    }
+
+    @keyframes dashFlow {
+      to { stroke-dashoffset: -20; }
+    }
+
+    .ont-node { cursor: pointer; }
+    .ont-node circle {
+      fill: #132038;
+      stroke: rgba(148, 163, 184, 0.42);
+      stroke-width: 1.5;
+      transition: all 0.25s ease;
+    }
+    .ont-node:hover circle {
+      stroke: var(--cyan);
+      r: 12;
+    }
+    .ont-node.active circle {
+      fill: #0ea5e9;
+      stroke: #bae6fd;
+      stroke-width: 2.5;
+      filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.9));
+    }
+    .ont-node text {
+      fill: #94a3b8;
+      font-size: 9.5px;
+      font-weight: 500;
+      pointer-events: none;
+    }
+    .ont-node.active text {
+      fill: #ffffff;
+      font-weight: 700;
+    }
+
+    /* Full-Screen Auth Gate */
+    .auth-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 7, 18, 0.88);
+      backdrop-filter: blur(10px);
+      display: grid;
+      place-items: center;
+      z-index: 200;
+    }
+    .auth-backdrop.hidden { display: none; }
+    .auth-card {
+      width: 410px;
+      max-width: 92vw;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-bright);
+      border-radius: 14px;
+      padding: 26px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+    }
+    .auth-card h2 { font-size: 17px; margin-bottom: 6px; }
+    .auth-card p { font-size: 12.5px; color: var(--text-muted); margin-bottom: 16px; line-height: 1.45; }
+    .field { margin-bottom: 13px; }
+    .field label { display: block; font-size: 12px; color: #cbd5e1; margin-bottom: 5px; font-weight: 500; }
+    .field input[type="password"], .field input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: #fff;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      outline: none;
+    }
+    .field input:focus { border-color: var(--cyan); }
+    .auth-error {
+      display: none;
+      margin-bottom: 12px;
+      padding: 9px 11px;
+      border-radius: 8px;
+      background: var(--rose-bg);
+      border: 1px solid rgba(244, 63, 94, 0.45);
+      color: #fda4af;
+      font-size: 12px;
+    }
+    .commit-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Login Gate Overlay -->
+  <div class="auth-backdrop" id="authBackdrop">
+    <form class="auth-card" onsubmit="handleLogin(event)">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+        <div class="brand-logo">O&#x2B21;</div>
+        <div>
+          <h2 style="margin:0;">Ontology OS Sign In</h2>
+          <div style="font-size:11.5px;color:var(--cyan);">Protected Semantic &amp; Action Console</div>
+        </div>
+      </div>
+      <p>Sign in with your Ontology OS credentials. API keys stay strictly on the server and requests are IP rate-limited.</p>
+      <div class="auth-error" id="authError"></div>
+      <div class="field">
+        <label for="loginIdInput">Login ID</label>
+        <input type="text" id="loginIdInput" autocomplete="username" required />
+      </div>
+      <div class="field">
+        <label for="loginPassInput">Password</label>
+        <input type="password" id="loginPassInput" autocomplete="current-password" required />
+      </div>
+      <button id="loginBtn" type="submit" class="btn-send" style="width:100%;padding:11px 0;margin-top:6px;">Sign In &rarr;</button>
+    </form>
+  </div>
+
+  <header>
+    <div class="brand">
+      <div class="brand-logo">O&#x2B21;</div>
+      <div>
+        <div class="brand-title">ONTOLOGY OS <span style="color:var(--cyan);font-weight:500;">// Semantic &amp; Action Layer</span></div>
+        <div class="brand-sub">Palantir Foundry-Style Domain Model over Live Hostinger MySQL (PHP 8 + DeepSeek Tool-Calling)</div>
+      </div>
+    </div>
+
+    <div class="header-pills">
+      <div class="pill"><span class="dot"></span> <span>MySQL • 18 Objects • 270,280 Rows</span></div>
+      <div class="pill"><span class="dot router" id="modeDot"></span> <span id="modeText">Checking Session...</span></div>
+      <label class="pill commit-label" title="When unchecked, all actions enforce safe dry-run simulation">
+        <input type="checkbox" id="allowCommitToggle" />
+        <span>Allow DB Writes</span>
+      </label>
+      <button class="btn-settings" type="button" onclick="handleLogout()" id="logoutBtn" style="display:none;">Sign Out (<span id="userBadge"></span>)</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- LEFT: Interactive Ontology Graph & Semantic Catalog -->
+    <section class="panel">
+      <div class="panel-header">
+        <span>Semantic Knowledge Graph (18 Objects)</span>
+        <span id="activeHopBadge" style="color:var(--cyan);font-family:'JetBrains Mono',monospace;">IDLE</span>
+      </div>
+      <div class="graph-wrap">
+        <svg id="ontologySvg" viewBox="0 0 390 380"></svg>
+        <div class="graph-legend">
+          <span>Click any node to query live DB</span>
+          <span style="color:var(--cyan);">&#9679; Active Traversal Path</span>
+        </div>
+      </div>
+
+      <div class="catalog-scroll" id="catalogContainer">
+        <div class="section-label">Axiom-Backed Derived Concepts (5)</div>
+        <div id="conceptsList"></div>
+        <div class="section-label">Precondition-Guarded Actions (4)</div>
+        <div id="actionsList"></div>
+      </div>
+    </section>
+
+    <!-- CENTER: AI Ontology Console -->
+    <section class="center-panel">
+      <div class="presets-bar">
+        <button class="chip" onclick="askPreset('How many customers and warehouses do we have?')">Customers &amp; Warehouses</button>
+        <button class="chip" onclick="askPreset('Find DefectiveRiskSuppliers and identify which ones are still ACTIVE')">Defective Risk Suppliers</button>
+        <button class="chip" onclick="askPreset('Trace SUP-019 across the ontology to downstream SupportTickets')">5-Hop Lineage: SUP-019 &rarr; Tickets</button>
+        <button class="chip danger" onclick="askPreset('Put healthy supplier SUP-001 on hold')">Guardrail Block: Hold SUP-001</button>
+        <button class="chip action" onclick="askPreset('Put defective supplier SUP-019 on hold')">Guardrail Pass: Hold SUP-019</button>
+        <button class="chip" onclick="askPreset('Which shipping routes are breaching SLA and which VIP customers are at risk?')">SLA Bottlenecks &amp; VIP Risk</button>
+        <button class="chip" onclick="askPreset('Show GMV and Net Realized Revenue breakdown by customer segment')">Revenue &amp; GMV by Segment</button>
+      </div>
+
+      <div class="chat-feed" id="chatFeed">
+        <div class="msg assistant">
+          <div class="msg-meta"><span>ONTOLOGY ENGINE v1.1</span> • <span>ZERO RAW SQL EXPOSURE</span> • <span>BACKEND-ONLY SECRET</span></div>
+          <div class="md-body">
+            <h3>Welcome to the Enterprise E-Commerce Ontology Console</h3>
+            <p>Unlike brittle Text-to-SQL bots that guess table joins and invent metric math, this AI layer operates strictly through a governed <strong>Semantic &amp; Action Ontology</strong> backed by <strong>270,280 live rows</strong> on Hostinger MariaDB:</p>
+            <ul>
+              <li><strong>Multi-Hop Causal Graph:</strong> Weighted Dijkstra pathfinding automatically resolves 5-to-6 table operational lineages (watch the graph on the left illuminate in real time).</li>
+              <li><strong>Derived Concepts &amp; Canonical Metrics:</strong> Formal domain axioms classify <code>DefectiveRiskSupplier</code>, <code>SLABottleneckRoute</code>, and <code>AtRiskVIPCustomer</code> deterministically.</li>
+              <li><strong>Action Guardrails:</strong> State-changing tools validate live preconditions first—blocking unsafe AI actions with <code>ACTION_BLOCKED_BY_AXIOM</code>.</li>
+            </ul>
+            <p>Click any <strong>scenario chip</strong> above or ask a question below!</p>
+          </div>
+        </div>
+      </div>
+
+      <form class="composer" onsubmit="handleSubmit(event)">
+        <input id="queryInput" type="text" maxlength="600" placeholder="Ask about customers, suppliers, multi-hop root causes, SLA breaches, or guarded actions..." autocomplete="off" />
+        <button id="sendBtn" class="btn-send" type="submit">Run Ontology Query &rarr;</button>
+      </form>
+    </section>
+
+    <!-- RIGHT: Live Ontology Reasoning & SQL / Guardrail Trace -->
+    <section class="panel">
+      <div class="panel-header">
+        <span>Ontology Tool &amp; Guardrail Trace</span>
+        <span id="latencyBadge" style="font-family:'JetBrains Mono',monospace;color:var(--emerald);">-- ms</span>
+      </div>
+      <div class="trace-scroll" id="traceContainer">
+        <div style="color:var(--text-dim);font-size:12.5px;text-align:center;margin-top:40px;padding:0 20px;line-height:1.6;">
+          Run any query to inspect:<br/>
+          1. Invoked Ontology Tool Calls<br/>
+          2. Semantic Hop Lineage<br/>
+          3. Action Axiom Verdict Proofs<br/>
+          4. Deterministically Compiled SQL
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // Wipe any legacy browser-stored API key from earlier versions
+    try { localStorage.removeItem('ont_deepseek_key'); } catch (_) {}
+
+    const NODE_LAYOUT = {
+      Supplier:        { x: 52,  y: 44,  label: 'Supplier' },
+      Brand:           { x: 145, y: 34,  label: 'Brand' },
+      Category:        { x: 245, y: 34,  label: 'Category' },
+      Promotion:       { x: 336, y: 52,  label: 'Promotion' },
+      Product:         { x: 125, y: 105, label: 'Product' },
+      SKUVariant:      { x: 125, y: 172, label: 'SKUVariant' },
+      ProductReview:   { x: 40,  y: 138, label: 'Review' },
+      Warehouse:       { x: 46,  y: 242, label: 'Warehouse' },
+      InventoryLevel:  { x: 46,  y: 190, label: 'Inventory' },
+      OrderItem:       { x: 195, y: 215, label: 'OrderItem' },
+      Order:           { x: 268, y: 185, label: 'Order' },
+      Payment:         { x: 348, y: 145, label: 'Payment' },
+      Shipment:        { x: 165, y: 292, label: 'Shipment' },
+      ReturnRMA:       { x: 245, y: 292, label: 'ReturnRMA' },
+      CustomerSegment: { x: 345, y: 225, label: 'Segment' },
+      Customer:        { x: 325, y: 285, label: 'Customer' },
+      Address:         { x: 352, y: 346, label: 'Address' },
+      SupportTicket:   { x: 235, y: 352, label: 'SupportTicket' }
+    };
+
+    let ontologySpec = null;
+    let chatHistory = [];
+    let hasEnvDeepSeek = false;
+    let csrfToken = '';
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function updateModePill() {
+      const dot = document.getElementById('modeDot');
+      const txt = document.getElementById('modeText');
+      if (hasEnvDeepSeek) {
+        dot.className = 'dot llm';
+        txt.textContent = 'DeepSeek (Server Key) + Ontology';
+      } else {
+        dot.className = 'dot router';
+        txt.textContent = 'Direct Ontology Router (Live DB)';
+      }
+    }
+
+    function showAuthGate(errMessage = '') {
+      csrfToken = '';
+      document.getElementById('authBackdrop').classList.remove('hidden');
+      document.getElementById('logoutBtn').style.display = 'none';
+      const errEl = document.getElementById('authError');
+      if (errMessage) {
+        errEl.textContent = errMessage;
+        errEl.style.display = 'block';
+      } else {
+        errEl.style.display = 'none';
+      }
+      setTimeout(() => document.getElementById('loginIdInput').focus(), 50);
+    }
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      const loginBtn = document.getElementById('loginBtn');
+      const errEl = document.getElementById('authError');
+      errEl.style.display = 'none';
+      loginBtn.disabled = true;
+      loginBtn.textContent = 'Signing in...';
+
+      try {
+        const res = await fetch('api/query.php?action=login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            login_id: document.getElementById('loginIdInput').value.trim(),
+            password: document.getElementById('loginPassInput').value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Sign-in failed.');
+        }
+        csrfToken = data.csrf_token || '';
+        document.getElementById('loginPassInput').value = '';
+        document.getElementById('userBadge').textContent = data.login_id || 'user';
+        document.getElementById('logoutBtn').style.display = 'inline-block';
+        document.getElementById('authBackdrop').classList.add('hidden');
+        await loadSchema();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = 'block';
+      } finally {
+        loginBtn.disabled = false;
+        loginBtn.innerHTML = 'Sign In &rarr;';
+      }
+    }
+
+    async function handleLogout() {
+      try {
+        await fetch('api/query.php?action=logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'X-CSRF-Token': csrfToken }
+        });
+      } catch (_) {}
+      chatHistory = [];
+      showAuthGate();
+    }
+
+    function renderGraph(spec) {
+      const svg = document.getElementById('ontologySvg');
+      svg.innerHTML = '';
+
+      (spec.link_types || []).forEach(link => {
+        if (link.source === link.target) return;
+        const a = NODE_LAYOUT[link.source];
+        const b = NODE_LAYOUT[link.target];
+        if (!a || !b) return;
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', a.x);
+        line.setAttribute('y1', a.y);
+        line.setAttribute('x2', b.x);
+        line.setAttribute('y2', b.y);
+        line.setAttribute('class', 'ont-edge');
+        line.dataset.edge = link.name;
+        line.dataset.src = link.source;
+        line.dataset.tgt = link.target;
+        svg.appendChild(line);
+      });
+
+      Object.entries(NODE_LAYOUT).forEach(([objName, pos]) => {
+        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        g.setAttribute('class', 'ont-node');
+        g.dataset.node = objName;
+        g.onclick = () => askPreset(`How many ${objName} records do we have?`);
+
+        const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        c.setAttribute('cx', pos.x);
+        c.setAttribute('cy', pos.y);
+        c.setAttribute('r', 9.5);
+
+        const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        t.setAttribute('x', pos.x);
+        t.setAttribute('y', pos.y + 20);
+        t.setAttribute('text-anchor', 'middle');
+        t.textContent = pos.label;
+
+        g.appendChild(c);
+        g.appendChild(t);
+        svg.appendChild(g);
+      });
+    }
+
+    function highlightGraph(nodesVisited = [], edgesVisited = []) {
+      const nodeSet = new Set(nodesVisited);
+      const edgeSet = new Set(edgesVisited);
+
+      document.querySelectorAll('.ont-node').forEach(el => {
+        el.classList.toggle('active', nodeSet.has(el.dataset.node));
+      });
+
+      document.querySelectorAll('.ont-edge').forEach(el => {
+        const matchExplicit = edgeSet.has(el.dataset.edge);
+        const matchImplicit = edgeSet.size === 0 && nodeSet.has(el.dataset.src) && nodeSet.has(el.dataset.tgt);
+        el.classList.toggle('active', matchExplicit || matchImplicit);
+      });
+
+      const badge = document.getElementById('activeHopBadge');
+      badge.textContent = nodesVisited.length ? `${nodesVisited.length} NODES ACTIVE` : 'IDLE';
+    }
+
+    function renderCatalog(spec) {
+      const cList = document.getElementById('conceptsList');
+      cList.innerHTML = '';
+      const conceptPrompts = {
+        DefectiveRiskSupplier: 'Find DefectiveRiskSuppliers and identify which ones are still ACTIVE',
+        SLABottleneckRoute: 'Which shipping routes are breaching SLA?',
+        AtRiskVIPCustomer: 'Which VIP customers are at risk right now?',
+        LowStockVariant: 'Show LowStockVariant inventory items needing reorder',
+        NegativeSentimentProduct: 'Find DefectiveRiskSuppliers and trace defective complaints'
+      };
+      Object.entries(spec.derived_concepts || {}).forEach(([name, meta]) => {
+        const div = document.createElement('div');
+        div.className = 'concept-card';
+        div.onclick = () => askPreset(conceptPrompts[name] || `Evaluate concept ${name}`);
+        div.innerHTML = `
+          <div class="concept-name"><span>${escapeHtml(name)}</span><span class="tag-mini">${escapeHtml(meta.base_object || '')}</span></div>
+          <div class="concept-desc">${escapeHtml(meta.description || '')}</div>
+        `;
+        cList.appendChild(div);
+      });
+
+      const aList = document.getElementById('actionsList');
+      aList.innerHTML = '';
+      const actionPrompts = {
+        put_supplier_on_hold: 'Put defective supplier SUP-019 on hold',
+        escalate_vip_ticket: 'Which VIP customers are at risk right now?',
+        approve_return_refund: 'How many ReturnRMA records do we have?',
+        trigger_inventory_restock: 'Show LowStockVariant inventory items needing reorder'
+      };
+      Object.entries(spec.action_types || {}).forEach(([name, meta]) => {
+        const div = document.createElement('div');
+        div.className = 'concept-card';
+        div.onclick = () => askPreset(actionPrompts[name] || `Describe action ${name}`);
+        div.innerHTML = `
+          <div class="concept-name"><span>${escapeHtml(name)}()</span><span class="tag-mini guard">GUARDED</span></div>
+          <div class="concept-desc">${escapeHtml((meta.preconditions || [])[0] || '')}</div>
+        `;
+        aList.appendChild(div);
+      });
+    }
+
+    function renderMarkdown(md) {
+      let rawHtml = escapeHtml(md).replace(/\n/g, '<br/>');
+      if (window.marked && typeof window.marked.parse === 'function') {
+        rawHtml = window.marked.parse(String(md));
+      }
+      if (window.DOMPurify && typeof window.DOMPurify.sanitize === 'function') {
+        return window.DOMPurify.sanitize(rawHtml, { USE_PROFILES: { html: true } });
+      }
+      return escapeHtml(md).replace(/\n/g, '<br/>');
+    }
+
+    function renderTrace(trace = [], totalMs = 0) {
+      document.getElementById('latencyBadge').textContent = `${totalMs} ms`;
+      const container = document.getElementById('traceContainer');
+      container.innerHTML = '';
+
+      if (!trace.length) {
+        container.innerHTML = '<div style="color:var(--text-dim);font-size:12px;padding:16px;">No ontology tool calls executed.</div>';
+        return;
+      }
+
+      trace.forEach((step, idx) => {
+        const st = step.status || 'OK';
+        const isBlocked = st === 'ACTION_BLOCKED_BY_AXIOM' || st === 'ERROR';
+        const isValidated = st === 'DRY_RUN_VALIDATED' || st === 'COMMITTED';
+
+        const card = document.createElement('div');
+        card.className = 'trace-card' + (isBlocked ? ' blocked' : (isValidated ? ' validated' : ''));
+
+        const badgeClass = isBlocked ? 'badge blocked' : (isValidated ? 'badge validated' : 'badge');
+        const sqlSection = step.compiled_sql
+          ? `<details><summary>Inspect Compiled SQL</summary><pre class="sql-box">${escapeHtml(step.compiled_sql)}</pre></details>`
+          : '';
+        const jsonSection = `<details><summary>Inspect Structured Result JSON</summary><pre class="sql-box" style="color:#a7f3d0;">${escapeHtml(JSON.stringify(step.result, null, 2).slice(0, 2000))}</pre></details>`;
+
+        card.innerHTML = `
+          <div class="trace-top">
+            <span class="trace-fn">#${idx + 1} ${escapeHtml(step.tool)}()</span>
+            <span class="${badgeClass}">${escapeHtml(st)} • ${escapeHtml(step.latency_ms)}ms</span>
+          </div>
+          <div class="trace-args">${escapeHtml(JSON.stringify(step.arguments))}</div>
+          ${sqlSection}
+          ${jsonSection}
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function appendMessage(role, htmlOrText, metaLabel = '') {
+      const feed = document.getElementById('chatFeed');
+      const div = document.createElement('div');
+      div.className = `msg ${role}`;
+      if (role === 'user') {
+        div.textContent = htmlOrText;
+      } else {
+        div.innerHTML = `
+          <div class="msg-meta">${metaLabel}</div>
+          <div class="md-body">${htmlOrText}</div>
+        `;
+      }
+      feed.appendChild(div);
+      feed.scrollTop = feed.scrollHeight;
+      return div;
+    }
+
+    function askPreset(text) {
+      document.getElementById('queryInput').value = text;
+      sendQuery(text);
+    }
+
+    function handleSubmit(e) {
+      e.preventDefault();
+      const input = document.getElementById('queryInput');
+      const q = input.value.trim();
+      if (!q) return;
+      input.value = '';
+      sendQuery(q);
+    }
+
+    async function sendQuery(queryText) {
+      const btn = document.getElementById('sendBtn');
+      btn.disabled = true;
+      appendMessage('user', queryText);
+      const loadingEl = appendMessage('assistant', '<p style="color:var(--text-muted);">Traversing Ontology Graph &amp; validating axioms against Hostinger MySQL...</p>', 'EXECUTING...');
+
+      const allowCommit = document.getElementById('allowCommitToggle').checked;
+      try {
+        const res = await fetch('api/query.php', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': csrfToken
+          },
+          body: JSON.stringify({
+            query: queryText,
+            allow_commit: allowCommit,
+            history: chatHistory
+          })
+        });
+        const data = await res.json();
+        if (res.status === 401 && data.authenticated === false) {
+          loadingEl.remove();
+          showAuthGate('Your session expired. Please sign in again.');
+          return;
+        }
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Request failed');
+        }
+
+        const modeTag = data.mode === 'deepseek_llm'
+          ? `<span style="color:var(--cyan);">DEEPSEEK (${escapeHtml(data.model)})</span>`
+          : `<span style="color:var(--amber);">ONTOLOGY ENGINE ROUTER</span>`;
+        const meta = `${modeTag} • <span>${(data.trace || []).length} TOOL CALL(S)</span> • <span>${escapeHtml(data.total_latency_ms)} ms</span>`;
+
+        loadingEl.innerHTML = `
+          <div class="msg-meta">${meta}</div>
+          <div class="md-body">${renderMarkdown(data.answer)}</div>
+        `;
+
+        chatHistory.push({ role: 'user', content: queryText });
+        chatHistory.push({ role: 'assistant', content: data.answer });
+
+        highlightGraph(data.nodes_visited || [], data.edges_visited || []);
+        renderTrace(data.trace || [], data.total_latency_ms || 0);
+      } catch (err) {
+        loadingEl.innerHTML = `
+          <div class="msg-meta" style="color:var(--rose);">ERROR</div>
+          <div class="md-body"><p style="color:#fda4af;">${escapeHtml(err.message)}</p></div>
+        `;
+      } finally {
+        btn.disabled = false;
+        document.getElementById('chatFeed').scrollTop = document.getElementById('chatFeed').scrollHeight;
+      }
+    }
+
+    async function loadSchema() {
+      const res = await fetch('api/query.php?action=schema', { credentials: 'same-origin' });
+      const data = await res.json();
+      if (data.ok && data.ontology) {
+        ontologySpec = data.ontology;
+        hasEnvDeepSeek = !!data.has_env_deepseek;
+        renderGraph(ontologySpec);
+        renderCatalog(ontologySpec);
+        updateModePill();
+      }
+    }
+
+    async function boot() {
+      try {
+        const res = await fetch('api/query.php?action=auth_status', { credentials: 'same-origin' });
+        const auth = await res.json();
+        if (auth.ok && auth.authenticated) {
+          csrfToken = auth.csrf_token || '';
+          document.getElementById('userBadge').textContent = auth.login_id || 'user';
+          document.getElementById('logoutBtn').style.display = 'inline-block';
+          document.getElementById('authBackdrop').classList.add('hidden');
+          await loadSchema();
+        } else {
+          showAuthGate();
+        }
+      } catch (e) {
+        showAuthGate('Unable to verify session status.');
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>
