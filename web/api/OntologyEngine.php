@@ -8,11 +8,11 @@ if (basename((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === basename(__FILE__)
 
 /**
  * Palantir Foundry-style Semantic & Action Ontology Engine in pure PHP 8 (PDO).
- * Hardened with:
+ * Full Production Lockdown:
+ *  - Zero exposure of physical table names, primary/foreign keys, or compiled SQL strings
+ *  - Surrogate `*_id` keys and sensitive columns stripped from all returned payloads
  *  - Strict regex identifier validation + backtick escaping (`ident()`)
- *  - Sensitive-column filtering instead of raw `SELECT *`
- *  - Max semantic hop cap (<= 6 hops)
- *  - Engine-level `READ ONLY` session default; `READ WRITE` unlocked strictly inside explicit commit transactions
+ *  - Max semantic hop cap (<= 6 hops) + engine-level `READ ONLY` session default
  */
 final class OntologyEngine
 {
@@ -48,18 +48,70 @@ final class OntologyEngine
         $this->buildAdjacencyGraph();
     }
 
-    public function getFullSpec(): array
+    /**
+     * Returns strictly semantic Ontology metadata for the UI graph & catalog
+     * (all physical table names, primary/foreign key columns, and SQL formulas stripped).
+     */
+    public function getPublicSemanticSpec(): array
     {
-        return $this->spec;
+        $objs = [];
+        foreach ($this->objectTypes as $name => $cfg) {
+            $objs[$name] = [
+                'domain'      => $cfg['domain'] ?? '',
+                'description' => $cfg['description'] ?? '',
+            ];
+        }
+
+        $links = [];
+        foreach ($this->linkTypes as $l) {
+            $links[] = [
+                'name'         => $l['name'],
+                'inverse_name' => $l['inverse_name'] ?? '',
+                'source'       => $l['source'],
+                'target'       => $l['target'],
+            ];
+        }
+
+        $concepts = [];
+        foreach ($this->derivedConcepts as $name => $cfg) {
+            $concepts[$name] = [
+                'base_object' => $cfg['base_object'] ?? '',
+                'description' => $cfg['description'] ?? '',
+            ];
+        }
+
+        $metrics = [];
+        foreach ($this->metrics as $name => $cfg) {
+            $metrics[$name] = [
+                'label'              => $cfg['label'] ?? $name,
+                'unit'               => $cfg['unit'] ?? '',
+                'allowed_dimensions' => $cfg['allowed_dimensions'] ?? [],
+            ];
+        }
+
+        $actions = [];
+        foreach ($this->actionTypes as $name => $cfg) {
+            $actions[$name] = [
+                'target_object' => $cfg['target_object'] ?? '',
+                'parameters'    => $cfg['parameters'] ?? [],
+                'preconditions' => $cfg['preconditions'] ?? [],
+            ];
+        }
+
+        return [
+            'domain'           => $this->spec['domain'] ?? 'enterprise_operations',
+            'object_types'     => $objs,
+            'link_types'       => $links,
+            'derived_concepts' => $concepts,
+            'metrics'          => $metrics,
+            'action_types'     => $actions,
+        ];
     }
 
-    /**
-     * Guardrail 2: Validates SQL identifier against strict `[a-zA-Z_][a-zA-Z0-9_]{0,63}` grammar and backtick-quotes it.
-     */
     private function ident(string $name): string
     {
         if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/', $name)) {
-            throw new InvalidArgumentException("Rejected unsafe SQL identifier '{$name}'.");
+            throw new InvalidArgumentException('Rejected unsafe identifier.');
         }
         return "`{$name}`";
     }
@@ -82,10 +134,6 @@ final class OntologyEngine
         }
     }
 
-    /**
-     * Guardrail 5: Returns verified column names for a table, stripping any sensitive/secret columns
-     * so `SELECT *` never exposes credentials, tokens, or hashes to the LLM or client.
-     */
     private function getSafeTableColumns(string $tableName): array
     {
         $this->ident($tableName);
@@ -109,7 +157,7 @@ final class OntologyEngine
             }
         }
         if (empty($safeCols)) {
-            throw new RuntimeException("No readable columns resolved for table '{$tableName}'.");
+            throw new RuntimeException('No readable properties resolved for object.');
         }
         $this->tableColumnsCache[$tableName] = $safeCols;
         return $safeCols;
@@ -121,6 +169,27 @@ final class OntologyEngine
         $prefix = $tableAlias !== null ? ($this->ident($tableAlias) . '.') : '';
         $parts = array_map(fn(string $c): string => $prefix . $this->ident($c), $cols);
         return implode(', ', $parts);
+    }
+
+    /**
+     * Strips physical relational surrogate keys (`*_id`) and any sensitive keys from outgoing object dicts.
+     */
+    private function sanitizePublicRow(array $row): array
+    {
+        $clean = [];
+        foreach ($row as $k => $v) {
+            $key = (string)$k;
+            if (str_ends_with($key, '_id') || preg_match(self::SENSITIVE_COL_REGEX, $key)) {
+                continue;
+            }
+            $clean[$key] = $v;
+        }
+        return $clean;
+    }
+
+    private function sanitizePublicRows(array $rows): array
+    {
+        return array_map(fn(array $r): array => $this->sanitizePublicRow($r), $rows);
     }
 
     private function buildAdjacencyGraph(): void
@@ -163,9 +232,6 @@ final class OntologyEngine
         }
     }
 
-    /**
-     * Weighted Dijkstra shortest causal semantic path between two Object Types.
-     */
     public function findOntologyPath(string $sourceType, string $targetType): array
     {
         if (!isset($this->objectTypes[$sourceType])) {
@@ -213,26 +279,17 @@ final class OntologyEngine
     }
 
     /**
-     * Tool 1: describe_ontology
+     * Tool 1: describe_ontology (Strictly Semantic — Zero Physical Table/PK Exposure)
      */
     public function describeOntology(): array
     {
-        $objs = [];
-        foreach ($this->objectTypes as $name => $cfg) {
-            $objs[$name] = [
-                'table'        => $cfg['table'],
-                'primary_key'  => $cfg['primary_key'],
-                'business_key' => $cfg['business_key'] ?? null,
-                'domain'       => $cfg['domain'],
-                'description'  => $cfg['description'],
-            ];
-        }
+        $pub = $this->getPublicSemanticSpec();
         return [
-            'domain'           => $this->spec['domain'],
-            'object_types'     => $objs,
-            'derived_concepts' => $this->derivedConcepts,
-            'metrics'          => $this->metrics,
-            'action_types'     => $this->actionTypes,
+            'domain'           => $pub['domain'],
+            'object_types'     => $pub['object_types'],
+            'derived_concepts' => $pub['derived_concepts'],
+            'metrics'          => $pub['metrics'],
+            'action_types'     => $pub['action_types'],
             'nodes_visited'    => [],
         ];
     }
@@ -248,7 +305,7 @@ final class OntologyEngine
     ): array {
         if (!isset($this->objectTypes[$objectType])) {
             throw new InvalidArgumentException(
-                "Unknown object_type '{$objectType}'. Valid: " . implode(', ', array_keys($this->objectTypes))
+                "Unknown object_type '{$objectType}'. Valid Object Types: " . implode(', ', array_keys($this->objectTypes))
             );
         }
         $cfg = $this->objectTypes[$objectType];
@@ -258,6 +315,7 @@ final class OntologyEngine
         $limit = max(1, min($limit, 50));
 
         $validCols = $this->getSafeTableColumns($rawTbl);
+        $publicAttrs = array_values(array_filter($validCols, static fn(string $c): bool => !str_ends_with($c, '_id')));
 
         $where = [];
         $params = [];
@@ -277,11 +335,10 @@ final class OntologyEngine
         $totalCount = (int)$st->fetchColumn();
 
         $breakdown = null;
-        $compiledSql = $cntSql;
         if ($groupByColumn !== null && $groupByColumn !== '') {
-            if (!in_array($groupByColumn, $validCols, true)) {
+            if (!in_array($groupByColumn, $publicAttrs, true)) {
                 throw new InvalidArgumentException(
-                    "Invalid group_by_column '{$groupByColumn}' on {$objectType}. Valid columns: " . implode(', ', $validCols)
+                    "Unsupported grouping attribute '{$groupByColumn}' on {$objectType}."
                 );
             }
             $grpCol = $this->ident($groupByColumn);
@@ -289,7 +346,6 @@ final class OntologyEngine
             $gst = $this->pdo->prepare($grpSql);
             $gst->execute($params);
             $breakdown = $gst->fetchAll();
-            $compiledSql = $grpSql;
         }
 
         $projSql = $this->buildProjectionSql($rawTbl);
@@ -297,17 +353,15 @@ final class OntologyEngine
         $sampleSql = "SELECT {$projSql} FROM {$tbl} {$whereSql} ORDER BY {$pk} ASC LIMIT {$sampleLimit}";
         $sst = $this->pdo->prepare($sampleSql);
         $sst->execute($params);
-        $samples = $sst->fetchAll();
+        $samples = $this->sanitizePublicRows($sst->fetchAll());
 
         return [
             'object_type'   => $objectType,
-            'table'         => $rawTbl,
             'total_count'   => $totalCount,
             'grouped_by'    => $groupByColumn,
             'breakdown'     => $breakdown,
             'sample_rows'   => $samples,
             'nodes_visited' => [$objectType],
-            'compiled_sql'  => $compiledSql,
         ];
     }
 
@@ -328,16 +382,13 @@ final class OntologyEngine
         $projSql = $this->buildProjectionSql($rawTbl);
 
         $row = null;
-        $compiledSql = '';
         if (ctype_digit((string)$identifier)) {
-            $compiledSql = "SELECT {$projSql} FROM {$tbl} WHERE {$pk} = ? LIMIT 1";
-            $st = $this->pdo->prepare($compiledSql);
+            $st = $this->pdo->prepare("SELECT {$projSql} FROM {$tbl} WHERE {$pk} = ? LIMIT 1");
             $st->execute([(int)$identifier]);
             $row = $st->fetch() ?: null;
         }
         if ($row === null && $bkey !== null) {
-            $compiledSql = "SELECT {$projSql} FROM {$tbl} WHERE {$bkey} = ? LIMIT 1";
-            $st = $this->pdo->prepare($compiledSql);
+            $st = $this->pdo->prepare("SELECT {$projSql} FROM {$tbl} WHERE {$bkey} = ? LIMIT 1");
             $st->execute([(string)$identifier]);
             $row = $st->fetch() ?: null;
         }
@@ -380,15 +431,14 @@ final class OntologyEngine
         return [
             'found'                => true,
             'object_type'          => $objectType,
-            'properties'           => $row,
+            'properties'           => $this->sanitizePublicRow($row),
             'linked_object_counts' => $neighborCounts,
             'nodes_visited'        => array_values(array_unique($visited)),
-            'compiled_sql'         => $compiledSql,
         ];
     }
 
     /**
-     * Tool 4: traverse_links (Multi-Hop Causal Graph Traversal -> Compiled SQL)
+     * Tool 4: traverse_links
      */
     public function traverseLinks(
         string $sourceType,
@@ -444,7 +494,7 @@ final class OntologyEngine
             $where[] = "{$t0Alias}.{$srcBk} = ?";
             $params[] = (string)$identifier;
         } else {
-            throw new InvalidArgumentException("{$sourceType} requires numeric primary key.");
+            throw new InvalidArgumentException("{$sourceType} requires an identifier.");
         }
 
         if ($targetStatusFilter !== null && $targetStatusFilter !== '' && !empty($tgtCfg['status_column'])) {
@@ -465,7 +515,7 @@ final class OntologyEngine
         $rowsSql = "SELECT DISTINCT {$projSql} FROM {$srcTbl} {$t0Alias}\n{$joinSql}\nWHERE {$whereSql}\nORDER BY {$lastAlias}.{$tgtPk} DESC\nLIMIT {$limit}";
         $rst = $this->pdo->prepare($rowsSql);
         $rst->execute($params);
-        $rows = $rst->fetchAll();
+        $rows = $this->sanitizePublicRows($rst->fetchAll());
 
         $hopPath = array_map(
             static fn(array $e): string => "{$e['from_obj']} --({$e['edge_name']})--> {$e['to_obj']}",
@@ -482,7 +532,6 @@ final class OntologyEngine
             'objects'                => $rows,
             'nodes_visited'          => array_values(array_unique($nodesVisited)),
             'edges_visited'          => $edgesVisited,
-            'compiled_sql'           => $rowsSql,
         ];
     }
 
@@ -502,7 +551,7 @@ final class OntologyEngine
                 'nodes' => ['Supplier', 'Product', 'SKUVariant', 'OrderItem', 'ReturnRMA'],
                 'edges' => ['supplies_product', 'has_variant', 'purchased_in_line', 'returned_as_rma'],
                 'sql'   => "
-                    SELECT s.supplier_id, s.code AS supplier_code, s.name AS supplier_name,
+                    SELECT s.code AS supplier_code, s.name AS supplier_name,
                            s.status AS current_status, s.reliability_score, s.lead_time_days,
                            COUNT(DISTINCT p.product_id) AS products_supplied,
                            COUNT(DISTINCT oi.order_item_id) AS items_sold,
@@ -545,7 +594,7 @@ final class OntologyEngine
                 'nodes' => ['CustomerSegment', 'Customer', 'SupportTicket', 'Order'],
                 'edges' => ['classifies_customer', 'opens_ticket', 'places_order'],
                 'sql'   => "
-                    SELECT c.customer_id, c.email, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+                    SELECT c.email, CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
                            cs.code AS loyalty_tier,
                            COUNT(DISTINCT t.ticket_id) AS total_tickets,
                            SUM(CASE WHEN t.ticket_status IN ('OPEN', 'IN_PROGRESS', 'WAITING_CUSTOMER') THEN 1 ELSE 0 END) AS open_tickets,
@@ -583,7 +632,7 @@ final class OntologyEngine
                 'nodes' => ['Supplier', 'Product', 'ProductReview'],
                 'edges' => ['supplies_product', 'product_has_review'],
                 'sql'   => "
-                    SELECT p.product_id, p.slug, p.name AS product_name,
+                    SELECT p.slug, p.name AS product_name,
                            s.code AS supplier_code, s.name AS supplier_name, s.status AS supplier_status,
                            COUNT(pr.review_id) AS published_reviews,
                            ROUND(AVG(pr.rating), 2) AS avg_rating,
@@ -601,17 +650,16 @@ final class OntologyEngine
         ];
 
         $entry = $configs[$conceptName];
-        $rows = $this->pdo->query($entry['sql'])->fetchAll();
+        $rows = $this->sanitizePublicRows($this->pdo->query($entry['sql'])->fetchAll());
 
         return [
             'concept'       => $conceptName,
             'base_object'   => $meta['base_object'],
-            'formal_axiom'  => trim((string)$meta['axiom']),
+            'description'   => $meta['description'] ?? '',
             'matched_count' => count($rows),
             'instances'     => $rows,
             'nodes_visited' => $entry['nodes'],
             'edges_visited' => $entry['edges'],
-            'compiled_sql'  => trim($entry['sql']),
         ];
     }
 
@@ -756,18 +804,12 @@ final class OntologyEngine
             'metric'        => $metricName,
             'label'         => $meta['label'],
             'unit'          => $meta['unit'],
-            'formula'       => $meta['formula_doc'],
             'grouped_by'    => $groupBy ?? 'TOTAL',
             'results'       => $rows,
             'nodes_visited' => $nodes,
-            'compiled_sql'  => trim($sql),
         ];
     }
 
-    /**
-     * Helper to execute a single verified mutation inside an explicit READ WRITE transaction,
-     * restoring READ ONLY mode immediately afterwards.
-     */
     private function commitVerifiedMutation(callable $work): void
     {
         $this->pdo->exec('SET SESSION TRANSACTION READ WRITE');
@@ -786,7 +828,7 @@ final class OntologyEngine
     }
 
     /**
-     * Tool 7: execute_action (Precondition-Guarded Actions + Audit Log)
+     * Tool 7: execute_action (Precondition-Guarded Actions + Audit Log — Zero Physical Table/SQL Leakage)
      */
     public function executeAction(string $actionName, array $parameters, bool $dryRun = true): array
     {
@@ -822,10 +864,10 @@ final class OntologyEngine
                     'action'        => $actionName,
                     'violation'     => "Supplier '{$scode}' does not exist.",
                     'nodes_visited' => ['Supplier'],
-                    'compiled_sql'  => trim($checkSql),
                 ];
             }
 
+            $pubSup = $this->sanitizePublicRow($sup);
             $rate = (float)($sup['defective_rate_pct'] ?? 0.0);
             $sold = (int)($sup['items_sold'] ?? 0);
 
@@ -834,9 +876,8 @@ final class OntologyEngine
                     'status'        => 'ACTION_BLOCKED_BY_AXIOM',
                     'action'        => $actionName,
                     'violation'     => "Supplier {$scode} status is already '{$sup['status']}' (must be ACTIVE).",
-                    'evidence'      => $sup,
+                    'evidence'      => $pubSup,
                     'nodes_visited' => $nodes,
-                    'compiled_sql'  => trim($checkSql),
                 ];
             }
             if ($sold < 100 || $rate < 10.0) {
@@ -849,23 +890,21 @@ final class OntologyEngine
                         $rate,
                         $sold
                     ),
-                    'evidence'      => $sup,
+                    'evidence'      => $pubSup,
                     'nodes_visited' => $nodes,
-                    'compiled_sql'  => trim($checkSql),
                 ];
             }
 
-            $mutation = ['table' => 'suppliers', 'set' => ['status' => 'ON_HOLD'], 'where' => ['code' => $scode], 'reason' => $reason];
+            $mutation = ['target_object' => 'Supplier', 'identifier' => $scode, 'changes' => ['status' => 'ON_HOLD'], 'reason' => $reason];
             if ($dryRun) {
                 return [
                     'status'                  => 'DRY_RUN_VALIDATED',
                     'action'                  => $actionName,
                     'parameters'              => ['supplier_code' => $scode, 'reason' => $reason],
                     'preconditions_satisfied' => true,
-                    'evidence'                => $sup,
+                    'evidence'                => $pubSup,
                     'proposed_mutation'       => $mutation,
                     'nodes_visited'           => $nodes,
-                    'compiled_sql'            => trim($checkSql),
                 ];
             }
 
@@ -879,10 +918,9 @@ final class OntologyEngine
             return [
                 'status'        => 'COMMITTED',
                 'action'        => $actionName,
-                'evidence'      => $sup,
+                'evidence'      => $pubSup,
                 'mutation'      => $mutation,
                 'nodes_visited' => $nodes,
-                'compiled_sql'  => "UPDATE `suppliers` SET `status` = 'ON_HOLD' WHERE `supplier_id` = ?",
             ];
         }
 
@@ -910,17 +948,16 @@ final class OntologyEngine
                     'action'        => $actionName,
                     'violation'     => "Ticket '{$tnum}' does not exist.",
                     'nodes_visited' => ['SupportTicket'],
-                    'compiled_sql'  => trim($checkSql),
                 ];
             }
+            $pubTck = $this->sanitizePublicRow($tck);
             if (!in_array($tck['ticket_status'], ['OPEN', 'IN_PROGRESS', 'WAITING_CUSTOMER'], true)) {
                 return [
                     'status'        => 'ACTION_BLOCKED_BY_AXIOM',
                     'action'        => $actionName,
                     'violation'     => "Ticket {$tnum} status is '{$tck['ticket_status']}' (resolved/closed tickets cannot be escalated).",
-                    'evidence'      => $tck,
+                    'evidence'      => $pubTck,
                     'nodes_visited' => $nodes,
-                    'compiled_sql'  => trim($checkSql),
                 ];
             }
             if (!in_array($tck['loyalty_tier'], ['VIP', 'GOLD'], true) && (float)$tck['order_total'] < 500.0) {
@@ -928,23 +965,21 @@ final class OntologyEngine
                     'status'        => 'ACTION_BLOCKED_BY_AXIOM',
                     'action'        => $actionName,
                     'violation'     => "Customer tier is '{$tck['loyalty_tier']}' and order total is \${$tck['order_total']} (requires VIP/GOLD or order >= \$500).",
-                    'evidence'      => $tck,
+                    'evidence'      => $pubTck,
                     'nodes_visited' => $nodes,
-                    'compiled_sql'  => trim($checkSql),
                 ];
             }
 
-            $mutation = ['table' => 'support_tickets', 'set' => ['priority' => 'URGENT', 'ticket_status' => 'IN_PROGRESS'], 'where' => ['ticket_number' => $tnum], 'note' => $note];
+            $mutation = ['target_object' => 'SupportTicket', 'identifier' => $tnum, 'changes' => ['priority' => 'URGENT', 'ticket_status' => 'IN_PROGRESS'], 'note' => $note];
             if ($dryRun) {
                 return [
                     'status'                  => 'DRY_RUN_VALIDATED',
                     'action'                  => $actionName,
                     'parameters'              => ['ticket_number' => $tnum, 'escalation_note' => $note],
                     'preconditions_satisfied' => true,
-                    'evidence'                => $tck,
+                    'evidence'                => $pubTck,
                     'proposed_mutation'       => $mutation,
                     'nodes_visited'           => $nodes,
-                    'compiled_sql'            => trim($checkSql),
                 ];
             }
 
@@ -955,7 +990,7 @@ final class OntologyEngine
                 $lg->execute([$actionName, $tnum, json_encode($parameters), json_encode($tck)]);
             });
 
-            return ['status' => 'COMMITTED', 'action' => $actionName, 'evidence' => $tck, 'mutation' => $mutation, 'nodes_visited' => $nodes];
+            return ['status' => 'COMMITTED', 'action' => $actionName, 'evidence' => $pubTck, 'mutation' => $mutation, 'nodes_visited' => $nodes];
         }
 
         if ($actionName === 'approve_return_refund') {
@@ -978,25 +1013,25 @@ final class OntologyEngine
             if (!$ret) {
                 return ['status' => 'ACTION_BLOCKED_BY_AXIOM', 'action' => $actionName, 'violation' => "Return '{$rma}' does not exist.", 'nodes_visited' => ['ReturnRMA']];
             }
+            $pubRet = $this->sanitizePublicRow($ret);
             if (!in_array($ret['return_status'], ['REQUESTED', 'APPROVED', 'RECEIVED'], true)) {
-                return ['status' => 'ACTION_BLOCKED_BY_AXIOM', 'action' => $actionName, 'violation' => "Return {$rma} is already '{$ret['return_status']}'.", 'evidence' => $ret, 'nodes_visited' => $nodes];
+                return ['status' => 'ACTION_BLOCKED_BY_AXIOM', 'action' => $actionName, 'violation' => "Return {$rma} is already '{$ret['return_status']}'.", 'evidence' => $pubRet, 'nodes_visited' => $nodes];
             }
             if ((int)$ret['is_returnable'] === 0 && !in_array($ret['reason_code'], ['DEFECTIVE', 'DAMAGED_IN_TRANSIT'], true)) {
-                return ['status' => 'ACTION_BLOCKED_BY_AXIOM', 'action' => $actionName, 'violation' => "Product '{$ret['product_name']}' is non-returnable unless DEFECTIVE or DAMAGED_IN_TRANSIT.", 'evidence' => $ret, 'nodes_visited' => $nodes];
+                return ['status' => 'ACTION_BLOCKED_BY_AXIOM', 'action' => $actionName, 'violation' => "Product '{$ret['product_name']}' is non-returnable unless DEFECTIVE or DAMAGED_IN_TRANSIT.", 'evidence' => $pubRet, 'nodes_visited' => $nodes];
             }
 
             $refundAmt = round((float)$ret['line_total_amount'] * ((int)$ret['quantity_returned'] / (int)$ret['purchased_qty']), 2);
-            $mutation = ['table' => 'returns', 'set' => ['return_status' => 'REFUNDED', 'refund_amount' => $refundAmt], 'where' => ['rma_number' => $rma]];
+            $mutation = ['target_object' => 'ReturnRMA', 'identifier' => $rma, 'changes' => ['return_status' => 'REFUNDED', 'refund_amount' => $refundAmt]];
             if ($dryRun) {
                 return [
                     'status'                  => 'DRY_RUN_VALIDATED',
                     'action'                  => $actionName,
                     'parameters'              => ['rma_number' => $rma],
                     'preconditions_satisfied' => true,
-                    'evidence'                => $ret,
+                    'evidence'                => $pubRet,
                     'proposed_mutation'       => $mutation,
                     'nodes_visited'           => $nodes,
-                    'compiled_sql'            => trim($checkSql),
                 ];
             }
 
@@ -1007,10 +1042,9 @@ final class OntologyEngine
                 $lg->execute([$actionName, $rma, json_encode($parameters), json_encode($ret)]);
             });
 
-            return ['status' => 'COMMITTED', 'action' => $actionName, 'evidence' => $ret, 'mutation' => $mutation, 'nodes_visited' => $nodes];
+            return ['status' => 'COMMITTED', 'action' => $actionName, 'evidence' => $pubRet, 'mutation' => $mutation, 'nodes_visited' => $nodes];
         }
 
-        // trigger_inventory_restock
         $wcode = trim((string)($parameters['warehouse_code'] ?? ''));
         $sku   = trim((string)($parameters['sku'] ?? ''));
         $checkSql = "
@@ -1031,28 +1065,27 @@ final class OntologyEngine
         if (!$inv) {
             return ['status' => 'ACTION_BLOCKED_BY_AXIOM', 'action' => $actionName, 'violation' => "No inventory record for ({$wcode}, {$sku}).", 'nodes_visited' => $nodes];
         }
+        $pubInv = $this->sanitizePublicRow($inv);
         if ((int)$inv['available_units'] > (int)$inv['reorder_point']) {
             return [
                 'status'        => 'ACTION_BLOCKED_BY_AXIOM',
                 'action'        => $actionName,
                 'violation'     => "Available stock ({$inv['available_units']}) exceeds reorder_point ({$inv['reorder_point']}); restock PO blocked.",
-                'evidence'      => $inv,
+                'evidence'      => $pubInv,
                 'nodes_visited' => $nodes,
-                'compiled_sql'  => trim($checkSql),
             ];
         }
         $newQty = (int)$inv['quantity_on_hand'] + (int)$inv['reorder_quantity'];
-        $mutation = ['table' => 'inventory_levels', 'set' => ['quantity_on_hand' => $newQty], 'where' => ['warehouse_code' => $wcode, 'sku' => $sku]];
+        $mutation = ['target_object' => 'InventoryLevel', 'identifier' => "{$wcode}:{$sku}", 'changes' => ['quantity_on_hand' => $newQty]];
         if ($dryRun) {
             return [
                 'status'                  => 'DRY_RUN_VALIDATED',
                 'action'                  => $actionName,
                 'parameters'              => ['warehouse_code' => $wcode, 'sku' => $sku],
                 'preconditions_satisfied' => true,
-                'evidence'                => $inv,
+                'evidence'                => $pubInv,
                 'proposed_mutation'       => $mutation,
                 'nodes_visited'           => $nodes,
-                'compiled_sql'            => trim($checkSql),
             ];
         }
 
@@ -1063,6 +1096,6 @@ final class OntologyEngine
             $lg->execute([$actionName, "{$wcode}:{$sku}", json_encode($parameters), json_encode($inv)]);
         });
 
-        return ['status' => 'COMMITTED', 'action' => $actionName, 'evidence' => $inv, 'mutation' => $mutation, 'nodes_visited' => $nodes];
+        return ['status' => 'COMMITTED', 'action' => $actionName, 'evidence' => $pubInv, 'mutation' => $mutation, 'nodes_visited' => $nodes];
     }
 }

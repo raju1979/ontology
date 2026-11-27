@@ -734,16 +734,16 @@
     <!-- RIGHT: Live Ontology Reasoning & SQL / Guardrail Trace -->
     <section class="panel">
       <div class="panel-header">
-        <span>Ontology Tool &amp; Guardrail Trace</span>
+        <span>Semantic Tool &amp; Guardrail Trace</span>
         <span id="latencyBadge" style="font-family:'JetBrains Mono',monospace;color:var(--emerald);">-- ms</span>
       </div>
       <div class="trace-scroll" id="traceContainer">
         <div style="color:var(--text-dim);font-size:12.5px;text-align:center;margin-top:40px;padding:0 20px;line-height:1.6;">
           Run any query to inspect:<br/>
-          1. Invoked Ontology Tool Calls<br/>
-          2. Semantic Hop Lineage<br/>
-          3. Action Axiom Verdict Proofs<br/>
-          4. Deterministically Compiled SQL
+          1. Invoked Semantic Ontology Tools<br/>
+          2. Multi-Hop Causal Lineage<br/>
+          3. Action Precondition Verdicts<br/>
+          4. Two-Step Human Commit Approval
         </div>
       </div>
     </section>
@@ -989,17 +989,14 @@
 
       trace.forEach((step, idx) => {
         const st = step.status || 'OK';
-        const isBlocked = st === 'ACTION_BLOCKED_BY_AXIOM' || st === 'ERROR';
+        const isBlocked = st === 'ACTION_BLOCKED_BY_AXIOM' || st === 'SCHEMA_RECON_BLOCKED' || st === 'ERROR';
         const isValidated = st === 'DRY_RUN_VALIDATED' || st === 'COMMITTED';
 
         const card = document.createElement('div');
         card.className = 'trace-card' + (isBlocked ? ' blocked' : (isValidated ? ' validated' : ''));
 
         const badgeClass = isBlocked ? 'badge blocked' : (isValidated ? 'badge validated' : 'badge');
-        const sqlSection = step.compiled_sql
-          ? `<details><summary>Inspect Compiled SQL</summary><pre class="sql-box">${escapeHtml(step.compiled_sql)}</pre></details>`
-          : '';
-        const jsonSection = `<details><summary>Inspect Structured Result JSON</summary><pre class="sql-box" style="color:#a7f3d0;">${escapeHtml(JSON.stringify(step.result, null, 2).slice(0, 2000))}</pre></details>`;
+        const jsonSection = `<details><summary>Inspect Semantic Payload</summary><pre class="sql-box" style="color:#a7f3d0;">${escapeHtml(JSON.stringify(step.result, null, 2).slice(0, 2000))}</pre></details>`;
 
         card.innerHTML = `
           <div class="trace-top">
@@ -1007,7 +1004,6 @@
             <span class="${badgeClass}" data-role="status-badge">${escapeHtml(st)} • ${escapeHtml(step.latency_ms)}ms</span>
           </div>
           <div class="trace-args">${escapeHtml(JSON.stringify(step.arguments))}</div>
-          ${sqlSection}
           ${jsonSection}
         `;
 
