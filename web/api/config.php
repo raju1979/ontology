@@ -181,12 +181,17 @@ function createPdoConnection(array $env): PDO
     foreach ($hostsToTry as $host) {
         try {
             $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, $port, $db);
-            return new PDO($dsn, $user, $pass, [
-                PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_EMULATE_PREPARES   => false,
-                PDO::ATTR_TIMEOUT            => 10,
+            $pdo = new PDO($dsn, $user, $pass, [
+                PDO::ATTR_ERRMODE                  => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE       => PDO::FETCH_ASSOC,
+                PDO::ATTR_EMULATE_PREPARES         => false,
+                PDO::ATTR_TIMEOUT                  => 10,
+                PDO::MYSQL_ATTR_MULTI_STATEMENTS   => false,
             ]);
+            // Guardrail 1 & 4: Cap per-statement runtime (5s) and lock session READ ONLY by default
+            $pdo->exec('SET SESSION max_statement_time = 5');
+            $pdo->exec('SET SESSION TRANSACTION READ ONLY');
+            return $pdo;
         } catch (PDOException $e) {
             $lastException = $e;
         }

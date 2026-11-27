@@ -8,10 +8,17 @@ if (basename((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === basename(__FILE__)
 
 /**
  * Palantir Foundry-style Semantic & Action Ontology Engine in pure PHP 8 (PDO).
- * Zero external library dependencies — runs locally or directly on Hostinger shared hosting.
+ * Hardened with:
+ *  - Strict regex identifier validation + backtick escaping (`ident()`)
+ *  - Sensitive-column filtering instead of raw `SELECT *`
+ *  - Max semantic hop cap (<= 6 hops)
+ *  - Engine-level `READ ONLY` session default; `READ WRITE` unlocked strictly inside explicit commit transactions
  */
 final class OntologyEngine
 {
+    private const MAX_TRAVERSAL_HOPS = 6;
+    private const SENSITIVE_COL_REGEX = '/(password|passwd|secret|token|api_key|private_key|ssn|credit_card|cvv)/i';
+
     private array $spec;
     private array $objectTypes;
     private array $linkTypes;
@@ -19,6 +26,7 @@ final class OntologyEngine
     private array $metrics;
     private array $actionTypes;
     private array $adjacency = [];
+    private array $tableColumnsCache = [];
     private PDO $pdo;
 
     public function __construct(PDO $pdo, ?string $ontologyJsonPath = null)
@@ -35,12 +43,84 @@ final class OntologyEngine
         $this->derivedConcepts = $this->spec['derived_concepts'] ?? [];
         $this->metrics = $this->spec['metrics'] ?? [];
         $this->actionTypes = $this->spec['action_types'] ?? [];
+
+        $this->validateOntologyIdentifiers();
         $this->buildAdjacencyGraph();
     }
 
     public function getFullSpec(): array
     {
         return $this->spec;
+    }
+
+    /**
+     * Guardrail 2: Validates SQL identifier against strict `[a-zA-Z_][a-zA-Z0-9_]{0,63}` grammar and backtick-quotes it.
+     */
+    private function ident(string $name): string
+    {
+        if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/', $name)) {
+            throw new InvalidArgumentException("Rejected unsafe SQL identifier '{$name}'.");
+        }
+        return "`{$name}`";
+    }
+
+    private function validateOntologyIdentifiers(): void
+    {
+        foreach ($this->objectTypes as $cfg) {
+            $this->ident((string)$cfg['table']);
+            $this->ident((string)$cfg['primary_key']);
+            if (!empty($cfg['business_key'])) {
+                $this->ident((string)$cfg['business_key']);
+            }
+            if (!empty($cfg['status_column'])) {
+                $this->ident((string)$cfg['status_column']);
+            }
+        }
+        foreach ($this->linkTypes as $link) {
+            $this->ident((string)$link['source_col']);
+            $this->ident((string)$link['target_col']);
+        }
+    }
+
+    /**
+     * Guardrail 5: Returns verified column names for a table, stripping any sensitive/secret columns
+     * so `SELECT *` never exposes credentials, tokens, or hashes to the LLM or client.
+     */
+    private function getSafeTableColumns(string $tableName): array
+    {
+        $this->ident($tableName);
+        if (isset($this->tableColumnsCache[$tableName])) {
+            return $this->tableColumnsCache[$tableName];
+        }
+
+        $st = $this->pdo->prepare(
+            'SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position ASC'
+        );
+        $st->execute([$tableName]);
+        $allCols = array_map(
+            static fn(array $r): string => (string)($r['column_name'] ?? $r['COLUMN_NAME']),
+            $st->fetchAll()
+        );
+
+        $safeCols = [];
+        foreach ($allCols as $col) {
+            if (preg_match('/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/', $col) && !preg_match(self::SENSITIVE_COL_REGEX, $col)) {
+                $safeCols[] = $col;
+            }
+        }
+        if (empty($safeCols)) {
+            throw new RuntimeException("No readable columns resolved for table '{$tableName}'.");
+        }
+        $this->tableColumnsCache[$tableName] = $safeCols;
+        return $safeCols;
+    }
+
+    private function buildProjectionSql(string $tableName, ?string $tableAlias = null): string
+    {
+        $cols = $this->getSafeTableColumns($tableName);
+        $prefix = $tableAlias !== null ? ($this->ident($tableAlias) . '.') : '';
+        $parts = array_map(fn(string $c): string => $prefix . $this->ident($c), $cols);
+        return implode(', ', $parts);
     }
 
     private function buildAdjacencyGraph(): void
@@ -102,7 +182,6 @@ final class OntologyEngine
         $queue = [[0, $sourceType, []]];
 
         while (!empty($queue)) {
-            // Pop lowest-cost entry
             $minIdx = 0;
             foreach ($queue as $idx => $item) {
                 if ($item[0] < $queue[$minIdx][0]) {
@@ -160,7 +239,6 @@ final class OntologyEngine
 
     /**
      * Tool 2: count_or_list_objects
-     * Safely counts, groups, or lists instances of any Object Type using column whitelisting.
      */
     public function countOrListObjects(
         string $objectType,
@@ -174,32 +252,25 @@ final class OntologyEngine
             );
         }
         $cfg = $this->objectTypes[$objectType];
-        $tbl = $cfg['table'];
-        $pk  = $cfg['primary_key'];
+        $rawTbl = (string)$cfg['table'];
+        $tbl = $this->ident($rawTbl);
+        $pk  = $this->ident((string)$cfg['primary_key']);
         $limit = max(1, min($limit, 50));
 
-        // Fetch valid column names from information_schema to prevent any SQL injection
-        $colStmt = $this->pdo->prepare(
-            'SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?'
-        );
-        $colStmt->execute([$tbl]);
-        $validCols = array_map(
-            static fn(array $r): string => (string)($r['column_name'] ?? $r['COLUMN_NAME']),
-            $colStmt->fetchAll()
-        );
+        $validCols = $this->getSafeTableColumns($rawTbl);
 
         $where = [];
         $params = [];
         if ($statusFilter !== null && $statusFilter !== '' && !empty($cfg['status_column'])) {
-            $stCol = $cfg['status_column'];
-            if (in_array($stCol, $validCols, true)) {
+            $stColRaw = (string)$cfg['status_column'];
+            if (in_array($stColRaw, $validCols, true)) {
+                $stCol = $this->ident($stColRaw);
                 $where[] = "{$stCol} = ?";
                 $params[] = $statusFilter;
             }
         }
         $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
 
-        // Total count
         $cntSql = "SELECT COUNT(*) AS total_count FROM {$tbl} {$whereSql}";
         $st = $this->pdo->prepare($cntSql);
         $st->execute($params);
@@ -213,22 +284,24 @@ final class OntologyEngine
                     "Invalid group_by_column '{$groupByColumn}' on {$objectType}. Valid columns: " . implode(', ', $validCols)
                 );
             }
-            $grpSql = "SELECT {$groupByColumn} AS group_value, COUNT(*) AS count FROM {$tbl} {$whereSql} GROUP BY {$groupByColumn} ORDER BY count DESC LIMIT {$limit}";
+            $grpCol = $this->ident($groupByColumn);
+            $grpSql = "SELECT {$grpCol} AS group_value, COUNT(*) AS count FROM {$tbl} {$whereSql} GROUP BY {$grpCol} ORDER BY count DESC LIMIT {$limit}";
             $gst = $this->pdo->prepare($grpSql);
             $gst->execute($params);
             $breakdown = $gst->fetchAll();
             $compiledSql = $grpSql;
         }
 
-        // Sample rows
-        $sampleSql = "SELECT * FROM {$tbl} {$whereSql} ORDER BY {$pk} ASC LIMIT " . min($limit, 10);
+        $projSql = $this->buildProjectionSql($rawTbl);
+        $sampleLimit = min($limit, 10);
+        $sampleSql = "SELECT {$projSql} FROM {$tbl} {$whereSql} ORDER BY {$pk} ASC LIMIT {$sampleLimit}";
         $sst = $this->pdo->prepare($sampleSql);
         $sst->execute($params);
         $samples = $sst->fetchAll();
 
         return [
             'object_type'   => $objectType,
-            'table'         => $tbl,
+            'table'         => $rawTbl,
             'total_count'   => $totalCount,
             'grouped_by'    => $groupByColumn,
             'breakdown'     => $breakdown,
@@ -247,20 +320,23 @@ final class OntologyEngine
             throw new InvalidArgumentException("Unknown object_type '{$objectType}'.");
         }
         $cfg = $this->objectTypes[$objectType];
-        $tbl = $cfg['table'];
-        $pk  = $cfg['primary_key'];
-        $bkey = $cfg['business_key'] ?? null;
+        $rawTbl = (string)$cfg['table'];
+        $rawPk  = (string)$cfg['primary_key'];
+        $tbl    = $this->ident($rawTbl);
+        $pk     = $this->ident($rawPk);
+        $bkey   = !empty($cfg['business_key']) ? $this->ident((string)$cfg['business_key']) : null;
+        $projSql = $this->buildProjectionSql($rawTbl);
 
         $row = null;
         $compiledSql = '';
         if (ctype_digit((string)$identifier)) {
-            $compiledSql = "SELECT * FROM {$tbl} WHERE {$pk} = ? LIMIT 1";
+            $compiledSql = "SELECT {$projSql} FROM {$tbl} WHERE {$pk} = ? LIMIT 1";
             $st = $this->pdo->prepare($compiledSql);
             $st->execute([(int)$identifier]);
             $row = $st->fetch() ?: null;
         }
-        if ($row === null && $bkey) {
-            $compiledSql = "SELECT * FROM {$tbl} WHERE {$bkey} = ? LIMIT 1";
+        if ($row === null && $bkey !== null) {
+            $compiledSql = "SELECT {$projSql} FROM {$tbl} WHERE {$bkey} = ? LIMIT 1";
             $st = $this->pdo->prepare($compiledSql);
             $st->execute([(string)$identifier]);
             $row = $st->fetch() ?: null;
@@ -274,14 +350,15 @@ final class OntologyEngine
             ];
         }
 
-        $pkVal = $row[$pk];
+        $pkVal = $row[$rawPk];
         $neighborCounts = [];
         $visited = [$objectType];
         foreach ($this->adjacency[$objectType] ?? [] as $edge) {
             $targetCfg = $this->objectTypes[$edge['to_obj']];
-            $targetTbl = $targetCfg['table'];
-            if ($edge['from_col'] === $pk) {
-                $cst = $this->pdo->prepare("SELECT COUNT(*) FROM {$targetTbl} WHERE {$edge['to_col']} = ?");
+            $targetTbl = $this->ident((string)$targetCfg['table']);
+            $toCol     = $this->ident((string)$edge['to_col']);
+            if ($edge['from_col'] === $rawPk) {
+                $cst = $this->pdo->prepare("SELECT COUNT(*) FROM {$targetTbl} WHERE {$toCol} = ?");
                 $cst->execute([$pkVal]);
                 $cnt = (int)$cst->fetchColumn();
             } else {
@@ -289,7 +366,7 @@ final class OntologyEngine
                 if ($fkVal === null) {
                     $cnt = 0;
                 } else {
-                    $cst = $this->pdo->prepare("SELECT COUNT(*) FROM {$targetTbl} WHERE {$edge['to_col']} = ?");
+                    $cst = $this->pdo->prepare("SELECT COUNT(*) FROM {$targetTbl} WHERE {$toCol} = ?");
                     $cst->execute([$fkVal]);
                     $cnt = (int)$cst->fetchColumn();
                 }
@@ -325,6 +402,11 @@ final class OntologyEngine
         if (empty($path)) {
             throw new InvalidArgumentException('source_type and target_type must be distinct.');
         }
+        if (count($path) > self::MAX_TRAVERSAL_HOPS) {
+            throw new InvalidArgumentException(
+                'Semantic traversal exceeds maximum allowed hop depth (' . self::MAX_TRAVERSAL_HOPS . ').'
+            );
+        }
 
         $srcCfg = $this->objectTypes[$sourceType];
         $tgtCfg = $this->objectTypes[$targetType];
@@ -333,43 +415,54 @@ final class OntologyEngine
         $nodesVisited = [$sourceType];
         $edgesVisited = [];
         foreach ($path as $idx => $edge) {
-            $nextCfg = $this->objectTypes[$edge['to_obj']];
-            $prevAlias = "t{$idx}";
-            $nextAlias = 't' . ($idx + 1);
-            $joins[] = "JOIN {$nextCfg['table']} {$nextAlias} ON {$nextAlias}.{$edge['to_col']} = {$prevAlias}.{$edge['from_col']}";
+            $nextCfg   = $this->objectTypes[$edge['to_obj']];
+            $nextTbl   = $this->ident((string)$nextCfg['table']);
+            $prevAlias = $this->ident("t{$idx}");
+            $nextAlias = $this->ident('t' . ($idx + 1));
+            $toCol     = $this->ident((string)$edge['to_col']);
+            $fromCol   = $this->ident((string)$edge['from_col']);
+            $joins[]   = "JOIN {$nextTbl} {$nextAlias} ON {$nextAlias}.{$toCol} = {$prevAlias}.{$fromCol}";
             $nodesVisited[] = $edge['to_obj'];
             $edgesVisited[] = $edge['raw_link'];
         }
 
-        $lastAlias = 't' . count($path);
+        $rawLastAlias = 't' . count($path);
+        $lastAlias    = $this->ident($rawLastAlias);
+        $t0Alias      = $this->ident('t0');
+        $srcTbl       = $this->ident((string)$srcCfg['table']);
+        $tgtPk        = $this->ident((string)$tgtCfg['primary_key']);
+
         $where = [];
         $params = [];
 
         if (ctype_digit((string)$identifier)) {
-            $where[] = "t0.{$srcCfg['primary_key']} = ?";
+            $srcPk = $this->ident((string)$srcCfg['primary_key']);
+            $where[] = "{$t0Alias}.{$srcPk} = ?";
             $params[] = (int)$identifier;
         } elseif (!empty($srcCfg['business_key'])) {
-            $where[] = "t0.{$srcCfg['business_key']} = ?";
+            $srcBk = $this->ident((string)$srcCfg['business_key']);
+            $where[] = "{$t0Alias}.{$srcBk} = ?";
             $params[] = (string)$identifier;
         } else {
             throw new InvalidArgumentException("{$sourceType} requires numeric primary key.");
         }
 
         if ($targetStatusFilter !== null && $targetStatusFilter !== '' && !empty($tgtCfg['status_column'])) {
-            $where[] = "{$lastAlias}.{$tgtCfg['status_column']} = ?";
+            $tgtStCol = $this->ident((string)$tgtCfg['status_column']);
+            $where[] = "{$lastAlias}.{$tgtStCol} = ?";
             $params[] = $targetStatusFilter;
         }
 
         $whereSql = implode(' AND ', $where);
         $joinSql  = implode("\n", $joins);
-        $tgtPk    = $tgtCfg['primary_key'];
 
-        $countSql = "SELECT COUNT(DISTINCT {$lastAlias}.{$tgtPk}) FROM {$srcCfg['table']} t0\n{$joinSql}\nWHERE {$whereSql}";
+        $countSql = "SELECT COUNT(DISTINCT {$lastAlias}.{$tgtPk}) FROM {$srcTbl} {$t0Alias}\n{$joinSql}\nWHERE {$whereSql}";
         $cst = $this->pdo->prepare($countSql);
         $cst->execute($params);
         $totalMatches = (int)$cst->fetchColumn();
 
-        $rowsSql = "SELECT DISTINCT {$lastAlias}.* FROM {$srcCfg['table']} t0\n{$joinSql}\nWHERE {$whereSql}\nORDER BY {$lastAlias}.{$tgtPk} DESC\nLIMIT {$limit}";
+        $projSql = $this->buildProjectionSql((string)$tgtCfg['table'], $rawLastAlias);
+        $rowsSql = "SELECT DISTINCT {$projSql} FROM {$srcTbl} {$t0Alias}\n{$joinSql}\nWHERE {$whereSql}\nORDER BY {$lastAlias}.{$tgtPk} DESC\nLIMIT {$limit}";
         $rst = $this->pdo->prepare($rowsSql);
         $rst->execute($params);
         $rows = $rst->fetchAll();
@@ -633,7 +726,6 @@ final class OntologyEngine
                 LIMIT {$limit}
             ";
         } else {
-            // shipment_sla_breach_pct
             $dimMap = [
                 ''              => ["'ALL'", '', ['Shipment']],
                 'warehouse'     => ['w.code', 'JOIN warehouses w ON w.warehouse_id = sh.warehouse_id', ['Warehouse', 'Shipment']],
@@ -673,6 +765,27 @@ final class OntologyEngine
     }
 
     /**
+     * Helper to execute a single verified mutation inside an explicit READ WRITE transaction,
+     * restoring READ ONLY mode immediately afterwards.
+     */
+    private function commitVerifiedMutation(callable $work): void
+    {
+        $this->pdo->exec('SET SESSION TRANSACTION READ WRITE');
+        $this->pdo->beginTransaction();
+        try {
+            $work();
+            $this->pdo->commit();
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        } finally {
+            $this->pdo->exec('SET SESSION TRANSACTION READ ONLY');
+        }
+    }
+
+    /**
      * Tool 7: execute_action (Precondition-Guarded Actions + Audit Log)
      */
     public function executeAction(string $actionName, array $parameters, bool $dryRun = true): array
@@ -680,20 +793,6 @@ final class OntologyEngine
         if (!isset($this->actionTypes[$actionName])) {
             throw new InvalidArgumentException("Unknown action '{$actionName}'.");
         }
-
-        $this->pdo->exec("
-            CREATE TABLE IF NOT EXISTS ontology_action_log (
-                log_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-                action_name VARCHAR(60) NOT NULL,
-                target_object VARCHAR(40) NOT NULL,
-                target_identifier VARCHAR(80) NOT NULL,
-                parameters_json TEXT NOT NULL,
-                outcome VARCHAR(30) NOT NULL,
-                evidence_json TEXT NOT NULL,
-                executed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (log_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        ");
 
         if ($actionName === 'put_supplier_on_hold') {
             $scode  = trim((string)($parameters['supplier_code'] ?? ''));
@@ -761,6 +860,7 @@ final class OntologyEngine
                 return [
                     'status'                  => 'DRY_RUN_VALIDATED',
                     'action'                  => $actionName,
+                    'parameters'              => ['supplier_code' => $scode, 'reason' => $reason],
                     'preconditions_satisfied' => true,
                     'evidence'                => $sup,
                     'proposed_mutation'       => $mutation,
@@ -769,12 +869,12 @@ final class OntologyEngine
                 ];
             }
 
-            $this->pdo->beginTransaction();
-            $up = $this->pdo->prepare("UPDATE suppliers SET status = 'ON_HOLD' WHERE supplier_id = ?");
-            $up->execute([$sup['supplier_id']]);
-            $lg = $this->pdo->prepare("INSERT INTO ontology_action_log (action_name, target_object, target_identifier, parameters_json, outcome, evidence_json) VALUES (?, 'Supplier', ?, ?, 'COMMITTED', ?)");
-            $lg->execute([$actionName, $scode, json_encode($parameters), json_encode($sup)]);
-            $this->pdo->commit();
+            $this->commitVerifiedMutation(function () use ($actionName, $scode, $parameters, $sup): void {
+                $up = $this->pdo->prepare("UPDATE `suppliers` SET `status` = 'ON_HOLD' WHERE `supplier_id` = ?");
+                $up->execute([$sup['supplier_id']]);
+                $lg = $this->pdo->prepare("INSERT INTO `ontology_action_log` (`action_name`, `target_object`, `target_identifier`, `parameters_json`, `outcome`, `evidence_json`) VALUES (?, 'Supplier', ?, ?, 'COMMITTED', ?)");
+                $lg->execute([$actionName, $scode, json_encode($parameters), json_encode($sup)]);
+            });
 
             return [
                 'status'        => 'COMMITTED',
@@ -782,7 +882,7 @@ final class OntologyEngine
                 'evidence'      => $sup,
                 'mutation'      => $mutation,
                 'nodes_visited' => $nodes,
-                'compiled_sql'  => "UPDATE suppliers SET status = 'ON_HOLD' WHERE code = '{$scode}'",
+                'compiled_sql'  => "UPDATE `suppliers` SET `status` = 'ON_HOLD' WHERE `supplier_id` = ?",
             ];
         }
 
@@ -839,6 +939,7 @@ final class OntologyEngine
                 return [
                     'status'                  => 'DRY_RUN_VALIDATED',
                     'action'                  => $actionName,
+                    'parameters'              => ['ticket_number' => $tnum, 'escalation_note' => $note],
                     'preconditions_satisfied' => true,
                     'evidence'                => $tck,
                     'proposed_mutation'       => $mutation,
@@ -847,12 +948,12 @@ final class OntologyEngine
                 ];
             }
 
-            $this->pdo->beginTransaction();
-            $up = $this->pdo->prepare("UPDATE support_tickets SET priority = 'URGENT', ticket_status = 'IN_PROGRESS' WHERE ticket_id = ?");
-            $up->execute([$tck['ticket_id']]);
-            $lg = $this->pdo->prepare("INSERT INTO ontology_action_log (action_name, target_object, target_identifier, parameters_json, outcome, evidence_json) VALUES (?, 'SupportTicket', ?, ?, 'COMMITTED', ?)");
-            $lg->execute([$actionName, $tnum, json_encode($parameters), json_encode($tck)]);
-            $this->pdo->commit();
+            $this->commitVerifiedMutation(function () use ($actionName, $tnum, $parameters, $tck): void {
+                $up = $this->pdo->prepare("UPDATE `support_tickets` SET `priority` = 'URGENT', `ticket_status` = 'IN_PROGRESS' WHERE `ticket_id` = ?");
+                $up->execute([$tck['ticket_id']]);
+                $lg = $this->pdo->prepare("INSERT INTO `ontology_action_log` (`action_name`, `target_object`, `target_identifier`, `parameters_json`, `outcome`, `evidence_json`) VALUES (?, 'SupportTicket', ?, ?, 'COMMITTED', ?)");
+                $lg->execute([$actionName, $tnum, json_encode($parameters), json_encode($tck)]);
+            });
 
             return ['status' => 'COMMITTED', 'action' => $actionName, 'evidence' => $tck, 'mutation' => $mutation, 'nodes_visited' => $nodes];
         }
@@ -887,15 +988,25 @@ final class OntologyEngine
             $refundAmt = round((float)$ret['line_total_amount'] * ((int)$ret['quantity_returned'] / (int)$ret['purchased_qty']), 2);
             $mutation = ['table' => 'returns', 'set' => ['return_status' => 'REFUNDED', 'refund_amount' => $refundAmt], 'where' => ['rma_number' => $rma]];
             if ($dryRun) {
-                return ['status' => 'DRY_RUN_VALIDATED', 'action' => $actionName, 'preconditions_satisfied' => true, 'evidence' => $ret, 'proposed_mutation' => $mutation, 'nodes_visited' => $nodes, 'compiled_sql' => trim($checkSql)];
+                return [
+                    'status'                  => 'DRY_RUN_VALIDATED',
+                    'action'                  => $actionName,
+                    'parameters'              => ['rma_number' => $rma],
+                    'preconditions_satisfied' => true,
+                    'evidence'                => $ret,
+                    'proposed_mutation'       => $mutation,
+                    'nodes_visited'           => $nodes,
+                    'compiled_sql'            => trim($checkSql),
+                ];
             }
 
-            $this->pdo->beginTransaction();
-            $up = $this->pdo->prepare("UPDATE returns SET return_status = 'REFUNDED', refund_amount = ?, resolved_at = NOW() WHERE return_id = ?");
-            $up->execute([$refundAmt, $ret['return_id']]);
-            $lg = $this->pdo->prepare("INSERT INTO ontology_action_log (action_name, target_object, target_identifier, parameters_json, outcome, evidence_json) VALUES (?, 'ReturnRMA', ?, ?, 'COMMITTED', ?)");
-            $lg->execute([$actionName, $rma, json_encode($parameters), json_encode($ret)]);
-            $this->pdo->commit();
+            $this->commitVerifiedMutation(function () use ($actionName, $rma, $parameters, $ret, $refundAmt): void {
+                $up = $this->pdo->prepare("UPDATE `returns` SET `return_status` = 'REFUNDED', `refund_amount` = ?, `resolved_at` = NOW() WHERE `return_id` = ?");
+                $up->execute([$refundAmt, $ret['return_id']]);
+                $lg = $this->pdo->prepare("INSERT INTO `ontology_action_log` (`action_name`, `target_object`, `target_identifier`, `parameters_json`, `outcome`, `evidence_json`) VALUES (?, 'ReturnRMA', ?, ?, 'COMMITTED', ?)");
+                $lg->execute([$actionName, $rma, json_encode($parameters), json_encode($ret)]);
+            });
+
             return ['status' => 'COMMITTED', 'action' => $actionName, 'evidence' => $ret, 'mutation' => $mutation, 'nodes_visited' => $nodes];
         }
 
@@ -933,15 +1044,25 @@ final class OntologyEngine
         $newQty = (int)$inv['quantity_on_hand'] + (int)$inv['reorder_quantity'];
         $mutation = ['table' => 'inventory_levels', 'set' => ['quantity_on_hand' => $newQty], 'where' => ['warehouse_code' => $wcode, 'sku' => $sku]];
         if ($dryRun) {
-            return ['status' => 'DRY_RUN_VALIDATED', 'action' => $actionName, 'preconditions_satisfied' => true, 'evidence' => $inv, 'proposed_mutation' => $mutation, 'nodes_visited' => $nodes, 'compiled_sql' => trim($checkSql)];
+            return [
+                'status'                  => 'DRY_RUN_VALIDATED',
+                'action'                  => $actionName,
+                'parameters'              => ['warehouse_code' => $wcode, 'sku' => $sku],
+                'preconditions_satisfied' => true,
+                'evidence'                => $inv,
+                'proposed_mutation'       => $mutation,
+                'nodes_visited'           => $nodes,
+                'compiled_sql'            => trim($checkSql),
+            ];
         }
 
-        $this->pdo->beginTransaction();
-        $up = $this->pdo->prepare("UPDATE inventory_levels SET quantity_on_hand = ?, last_restocked_at = NOW(), updated_at = NOW() WHERE inventory_id = ?");
-        $up->execute([$newQty, $inv['inventory_id']]);
-        $lg = $this->pdo->prepare("INSERT INTO ontology_action_log (action_name, target_object, target_identifier, parameters_json, outcome, evidence_json) VALUES (?, 'InventoryLevel', ?, ?, 'COMMITTED', ?)");
-        $lg->execute([$actionName, "{$wcode}:{$sku}", json_encode($parameters), json_encode($inv)]);
-        $this->pdo->commit();
+        $this->commitVerifiedMutation(function () use ($actionName, $wcode, $sku, $parameters, $inv, $newQty): void {
+            $up = $this->pdo->prepare("UPDATE `inventory_levels` SET `quantity_on_hand` = ?, `last_restocked_at` = NOW(), `updated_at` = NOW() WHERE `inventory_id` = ?");
+            $up->execute([$newQty, $inv['inventory_id']]);
+            $lg = $this->pdo->prepare("INSERT INTO `ontology_action_log` (`action_name`, `target_object`, `target_identifier`, `parameters_json`, `outcome`, `evidence_json`) VALUES (?, 'InventoryLevel', ?, ?, 'COMMITTED', ?)");
+            $lg->execute([$actionName, "{$wcode}:{$sku}", json_encode($parameters), json_encode($inv)]);
+        });
+
         return ['status' => 'COMMITTED', 'action' => $actionName, 'evidence' => $inv, 'mutation' => $mutation, 'nodes_visited' => $nodes];
     }
 }

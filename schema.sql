@@ -532,3 +532,16 @@ CREATE TABLE support_tickets (
     CONSTRAINT chk_tickets_csat
         CHECK (csat_score IS NULL OR (csat_score BETWEEN 1 AND 5))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS ontology_action_log (
+    log_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    action_name VARCHAR(60) NOT NULL,
+    target_object VARCHAR(40) NOT NULL,
+    target_identifier VARCHAR(80) NOT NULL,
+    parameters_json TEXT NOT NULL,
+    outcome VARCHAR(30) NOT NULL,
+    evidence_json TEXT NOT NULL,
+    executed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (log_id),
+    KEY idx_action_log_executed (executed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

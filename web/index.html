@@ -608,12 +608,27 @@
       color: #fda4af;
       font-size: 12px;
     }
-    .commit-label {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
+    .commit-btn {
+      width: 100%;
+      margin-top: 8px;
+      padding: 8px 12px;
+      border-radius: 7px;
+      border: 1px solid rgba(16, 185, 129, 0.55);
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(5, 150, 105, 0.32));
+      color: #ecfdf5;
+      font-family: 'Inter', sans-serif;
+      font-size: 12px;
+      font-weight: 600;
       cursor: pointer;
-      user-select: none;
+      transition: all 0.15s ease;
+    }
+    .commit-btn:hover:not(:disabled) {
+      border-color: #34d399;
+      box-shadow: 0 0 14px rgba(16, 185, 129, 0.35);
+    }
+    .commit-btn:disabled {
+      opacity: 0.65;
+      cursor: default;
     }
   </style>
 </head>
@@ -653,12 +668,8 @@
     </div>
 
     <div class="header-pills">
-      <div class="pill"><span class="dot"></span> <span>MySQL • 18 Objects • 270,280 Rows</span></div>
+      <div class="pill"><span class="dot"></span> <span>MySQL READ-ONLY Lock • 2-Step Human Commit</span></div>
       <div class="pill"><span class="dot router" id="modeDot"></span> <span id="modeText">Checking Session...</span></div>
-      <label class="pill commit-label" title="When unchecked, all actions enforce safe dry-run simulation">
-        <input type="checkbox" id="allowCommitToggle" />
-        <span>Allow DB Writes</span>
-      </label>
       <button class="btn-settings" type="button" onclick="handleLogout()" id="logoutBtn" style="display:none;">Sign Out (<span id="userBadge"></span>)</button>
     </div>
   </header>
@@ -993,14 +1004,62 @@
         card.innerHTML = `
           <div class="trace-top">
             <span class="trace-fn">#${idx + 1} ${escapeHtml(step.tool)}()</span>
-            <span class="${badgeClass}">${escapeHtml(st)} • ${escapeHtml(step.latency_ms)}ms</span>
+            <span class="${badgeClass}" data-role="status-badge">${escapeHtml(st)} • ${escapeHtml(step.latency_ms)}ms</span>
           </div>
           <div class="trace-args">${escapeHtml(JSON.stringify(step.arguments))}</div>
           ${sqlSection}
           ${jsonSection}
         `;
+
+        if (st === 'DRY_RUN_VALIDATED' && step.approval_token) {
+          const commitBtn = document.createElement('button');
+          commitBtn.type = 'button';
+          commitBtn.className = 'commit-btn';
+          commitBtn.textContent = 'Approve & Commit Action to MySQL';
+          commitBtn.addEventListener('click', () => commitApprovedAction(step.approval_token, commitBtn, card));
+          card.appendChild(commitBtn);
+        }
+
         container.appendChild(card);
       });
+    }
+
+    async function commitApprovedAction(approvalToken, btnEl, cardEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = 'Committing Verified Action...';
+      try {
+        const res = await fetch('api/query.php?action=commit_action', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': csrfToken
+          },
+          body: JSON.stringify({ approval_token: approvalToken })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Action commit failed.');
+        }
+        const badgeEl = cardEl.querySelector('[data-role="status-badge"]');
+        if (badgeEl) {
+          badgeEl.textContent = `${data.status} • ${data.latency_ms}ms`;
+        }
+        btnEl.textContent = 'Committed to MySQL & Logged ✓';
+        appendMessage(
+          'assistant',
+          renderMarkdown(`### Action Committed (\`${data.action}\`)\nMutation verified, committed in an isolated transaction, and recorded in \`ontology_action_log\` (\`${data.latency_ms} ms\`).`),
+          'HUMAN-APPROVED COMMIT'
+        );
+      } catch (err) {
+        btnEl.disabled = false;
+        btnEl.textContent = 'Approve & Commit Action to MySQL';
+        appendMessage(
+          'assistant',
+          `<p style="color:#fda4af;">${escapeHtml(err.message)}</p>`,
+          'COMMIT BLOCKED'
+        );
+      }
     }
 
     function appendMessage(role, htmlOrText, metaLabel = '') {
@@ -1040,7 +1099,6 @@
       appendMessage('user', queryText);
       const loadingEl = appendMessage('assistant', '<p style="color:var(--text-muted);">Traversing Ontology Graph &amp; validating axioms against Hostinger MySQL...</p>', 'EXECUTING...');
 
-      const allowCommit = document.getElementById('allowCommitToggle').checked;
       try {
         const res = await fetch('api/query.php', {
           method: 'POST',
@@ -1051,7 +1109,6 @@
           },
           body: JSON.stringify({
             query: queryText,
-            allow_commit: allowCommit,
             history: chatHistory
           })
         });
