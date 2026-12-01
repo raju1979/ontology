@@ -12,5 +12,6 @@ DirectoryIndex index.html index.php
     Header always set X-Frame-Options "DENY"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
     Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
-    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    # Permits @mlc-ai/web-llm WASM/WebGPU worker + HuggingFace/MLC model weights while keeping strict same-origin framing/forms
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://esm.run; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://esm.run https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co https://*.huggingface.co https://raw.githubusercontent.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 </IfModule>

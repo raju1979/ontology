@@ -27,9 +27,9 @@ final class OntologyEngine
     private array $actionTypes;
     private array $adjacency = [];
     private array $tableColumnsCache = [];
-    private PDO $pdo;
+    private ?PDO $pdo;
 
-    public function __construct(PDO $pdo, ?string $ontologyJsonPath = null)
+    public function __construct(?PDO $pdo = null, ?string $ontologyJsonPath = null)
     {
         $this->pdo = $pdo;
         $path = $ontologyJsonPath ?? (dirname(__DIR__) . '/ontology.json');

@@ -25,3 +25,9 @@ __pycache__/
 Thumbs.db
 .idea/
 .vscode/
+
+# Local video / voiceover scratch artifacts
+vo_build/
+*.mp4
+*.srt
+build_voiceover_video.py

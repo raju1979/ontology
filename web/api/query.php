@@ -680,17 +680,15 @@ try {
         exit;
     }
 
-    $pdo = createPdoConnection($env);
-    $engine = new OntologyEngine($pdo);
-
-    // 5. Schema Endpoint (Strictly Semantic — Zero Physical Table/FK Exposure)
+    // 5. Schema Endpoint (Strictly Semantic — Zero Physical Table/FK Exposure, No DB Connection Needed)
     if ($method === 'GET') {
         enforceIpRateLimit('ontology_schema', $clientIp, 30, 60);
+        $schemaOnlyEngine = new OntologyEngine(null);
         echo json_encode([
             'ok'               => true,
             'has_env_deepseek' => !empty($env['DEEPSEEK_API_KEY']),
             'login_id'         => (string)($_SESSION['ont_user'] ?? ''),
-            'ontology'         => $engine->getPublicSemanticSpec(),
+            'ontology'         => $schemaOnlyEngine->getPublicSemanticSpec(),
         ], JSON_UNESCAPED_SLASHES);
         exit;
     }
@@ -708,6 +706,9 @@ try {
         echo json_encode(['ok' => false, 'error' => 'Invalid or expired session token. Please refresh and sign in again.']);
         exit;
     }
+
+    $pdo = createPdoConnection($env);
+    $engine = new OntologyEngine($pdo);
 
     // 6. Guardrail 3: Dedicated Two-Phase Human Commit Endpoint (Bypasses LLM completely)
     if ($action === 'commit_action') {
@@ -732,6 +733,78 @@ try {
         exit;
     }
 
+    // 6b. In-Browser WebLLM Governed Tool Execution Endpoint (Read-Only + Safe Dry-Run Only)
+    if ($action === 'run_tool') {
+        enforceIpRateLimit('ontology_webllm_tool', $clientIp, 40, 60);
+        $rawTool = file_get_contents('php://input', false, null, 0, 8192) ?: '{}';
+        $toolBody = json_decode($rawTool, true, 24, JSON_THROW_ON_ERROR);
+
+        $origQuery = trim((string)($toolBody['query'] ?? ''));
+        $toolName  = trim((string)($toolBody['tool'] ?? ''));
+        $toolArgs  = is_array($toolBody['arguments'] ?? null) ? $toolBody['arguments'] : [];
+
+        $tStart = microtime(true);
+        if ($origQuery !== '' && isDatabaseSchemaReconQuery($origQuery)) {
+            $elapsed = round((microtime(true) - $tStart) * 1000, 1);
+            echo json_encode(['restricted' => true] + buildFlatReconRefusal($elapsed), JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+
+        $allowedWebLlmTools = [
+            'count_or_list_objects',
+            'get_object',
+            'traverse_links',
+            'query_concept',
+            'compute_metric',
+            'execute_action',
+        ];
+        if (!in_array($toolName, $allowedWebLlmTools, true)) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'error' => "Disallowed ontology tool '{$toolName}'."], JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+
+        $approvalToken = null;
+        try {
+            $result = dispatchOntologyTool($engine, $toolName, $toolArgs);
+            $status = $result['status'] ?? 'OK';
+            if ($status === 'DRY_RUN_VALIDATED' && !empty($result['action'])) {
+                $approvalToken = mintActionApprovalToken(
+                    (string)$result['action'],
+                    (array)($toolArgs['parameters'] ?? ($result['parameters'] ?? [])),
+                    $env
+                );
+            }
+        } catch (InvalidArgumentException $ex) {
+            $result = ['error' => $ex->getMessage()];
+            $status = 'ERROR';
+        } catch (Throwable $ex) {
+            error_log('[OntologyOS WebLLM Tool Error] ' . $ex->getMessage());
+            $result = ['error' => 'Tool execution failed.'];
+            $status = 'ERROR';
+        }
+        $ms = round((microtime(true) - $tStart) * 1000, 1);
+
+        // Strip internal SQL strings before sending to browser
+        unset($result['compiled_sql']);
+
+        echo json_encode([
+            'ok'            => true,
+            'restricted'    => false,
+            'trace_step'    => [
+                'tool'           => $toolName,
+                'arguments'      => $toolArgs,
+                'latency_ms'     => $ms,
+                'status'         => $status,
+                'approval_token' => $approvalToken,
+                'result'         => $result,
+            ],
+            'nodes_visited' => array_values($result['nodes_visited'] ?? []),
+            'edges_visited' => array_values($result['edges_visited'] ?? []),
+        ], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
     // 7. Ontology Query Endpoint (Read-Only + Dry-Run Action Proposals Only)
     enforceIpRateLimit('ontology_query', $clientIp, 15, 60);
 
@@ -744,6 +817,7 @@ try {
 
     $body = json_decode($rawBody, true, 32, JSON_THROW_ON_ERROR);
     $query = trim((string)($body['query'] ?? ''));
+    $modeOverride = trim((string)($body['mode_override'] ?? ''));
 
     if ($query === '') {
         http_response_code(400);
@@ -770,7 +844,7 @@ try {
     $envModel      = trim((string)($env['DEEPSEEK_MODEL'] ?? 'deepseek-chat'));
     $model         = in_array($envModel, $allowedModels, true) ? $envModel : 'deepseek-chat';
 
-    if ($apiKey === '') {
+    if ($apiKey === '' || $modeOverride === 'ontology_router') {
         $out = runBuiltInOntologyRouter($engine, $query, $env);
         echo json_encode([
             'ok'               => true,
@@ -902,6 +976,14 @@ PROMPT;
 } catch (InvalidArgumentException $e) {
     http_response_code(400);
     echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_SLASHES);
+} catch (PDOException $e) {
+    error_log('[OntologyOS DB Error] ' . $e->getMessage());
+    $isLocalDev = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+    $msg = ($isLocalDev && str_contains($e->getMessage(), '1045'))
+        ? 'Local dev cannot reach Hostinger Remote MySQL yet (Access Denied for your current public IP). In Hostinger hPanel -> Databases -> u409673832_ontology -> Allow IP, add your IP (or deploy to ontology.ajarafashion.com where localhost connects automatically).'
+        : 'Database connection error while processing the ontology query.';
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'error' => $msg], JSON_UNESCAPED_SLASHES);
 } catch (Throwable $e) {
     error_log('[OntologyOS Fatal] ' . $e->getMessage());
     http_response_code(500);
